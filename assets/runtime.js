@@ -872,6 +872,10 @@
         bus,
         slots: {
           register: registerSlot,
+          mount: (slotName, idOrOpts, maybeOpts) =>
+            typeof idOrOpts === 'string'
+              ? registerSlot(slotName, { id: idOrOpts, ...(maybeOpts || {}) })
+              : registerSlot(slotName, idOrOpts),
           composerLeft: (opts) => registerSlot('composer.left', opts),
           composerRight: (opts) => registerSlot('composer.right', opts),
           composerOverlay: (opts) => registerSlot('composer.overlay', opts),
