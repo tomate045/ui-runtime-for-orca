@@ -1,0 +1,36 @@
+{
+  "manifestVersion": 2,
+  "id": "ui-runtime",
+  "publisher": "tomathinn",
+  "author": {
+    "name": "tomathinn"
+  },
+  "name": "UI Runtime",
+  "version": "1.2.0",
+  "description": "UI Module Loader 上で動く共通ランタイム・UIスロット・純正準拠コンポーネントを提供します。",
+  "repository": "https://github.com/tomate045/ui-runtime-for-orca",
+  "engines": {
+    "orca": ">=1.4.274"
+  },
+  "execution": "trusted-worker",
+  "main": "main.mjs",
+  "pluginApi": 1,
+  "contributes": {
+    "events": [
+      {
+        "on": "workspace.changed"
+      }
+    ],
+    "commands": [
+      {
+        "id": "republish",
+        "title": "UI Runtime: ランタイムファイルを再配置"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    }
+  ]
+}
