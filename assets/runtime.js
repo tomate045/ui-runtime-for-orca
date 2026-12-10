@@ -45,6 +45,20 @@
     return null
   }
 
+  function findReactProps(el, predicate = null, { maxDepth = 40 } = {}) {
+    if (!el || typeof el !== 'object') return null
+    const direct = fiberPropsOf(el)
+    if (direct && (!predicate || predicate(direct, null))) return direct
+    let fiber = findReactFiber(el)
+    let steps = 0
+    while (fiber && steps++ < maxDepth) {
+      const props = fiber.memoizedProps
+      if (props && (!predicate || predicate(props, fiber))) return props
+      fiber = fiber.return
+    }
+    return null
+  }
+
   let cleanupFns = []
 
   window.UIModuleLoader.register({
@@ -57,11 +71,15 @@
       const mountedSlotHosts = new Map()
       const injectedStyles = new Map()
       const toastsByKey = new Map()
+      const openDialogs = new Set()
       const settingsCache = new Map()
       const settingsWatchers = new Map()
 
       let openPopover = null
+      let mounted = true
       let rafScheduled = false
+      let rafId = null
+      let rafTimerId = null
       let lastChatSig = null
       let lastChatSnapshot = null
       let cachedStore = null
@@ -153,14 +171,46 @@
         }
       }
 
-      function getActiveChat() {
-        const roots = [...document.querySelectorAll('[data-native-chat-root]')]
-        if (roots.length === 0) return null
-        const visible = roots.find((r) => r.offsetParent !== null) || roots[0]
-        return extractChatMeta(visible)
+      function createFrameCache() {
+        let chatRoots = null
+        const chatMetaByRoot = new Map()
+        const targetsBySlot = new Map()
+        let composers = null
+        return {
+          getChatRoots() {
+            if (!chatRoots) chatRoots = [...document.querySelectorAll('[data-native-chat-root]')]
+            return chatRoots
+          },
+          getChatMeta(root) {
+            if (!root) return null
+            if (chatMetaByRoot.has(root)) return chatMetaByRoot.get(root)
+            const meta = extractChatMeta(root)
+            chatMetaByRoot.set(root, meta)
+            return meta
+          },
+          getComposers() {
+            if (!composers) {
+              composers = []
+              for (const root of this.getChatRoots()) {
+                const meta = this.getChatMeta(root)
+                if (meta && meta.toolbar) composers.push(meta)
+              }
+            }
+            return composers
+          },
+          targetsBySlot,
+        }
       }
 
-      function getComposers() {
+      function getActiveChat(frameCache = null) {
+        const roots = frameCache ? frameCache.getChatRoots() : [...document.querySelectorAll('[data-native-chat-root]')]
+        if (roots.length === 0) return null
+        const visible = roots.find((r) => r.offsetParent !== null) || roots[0]
+        return frameCache ? frameCache.getChatMeta(visible) : extractChatMeta(visible)
+      }
+
+      function getComposers(frameCache = null) {
+        if (frameCache) return frameCache.getComposers()
         const list = []
         for (const root of document.querySelectorAll('[data-native-chat-root]')) {
           const meta = extractChatMeta(root)
@@ -169,9 +219,9 @@
         return list
       }
 
-      function notifyChatChangeIfNeeded() {
+      function notifyChatChangeIfNeeded(frameCache = null) {
         if (chatListeners.size === 0) return
-        const snap = getActiveChat()
+        const snap = getActiveChat(frameCache)
         const sig = snap
           ? [snap.sessionId || '', snap.agent || '', snap.provider || '', snap.model || '', snap.isWorking ? '1' : '0', snap.worktreeId || '', snap.hasNativePermission ? '1' : '0'].join('|')
           : 'none'
@@ -201,9 +251,17 @@
         }
       }
 
-      function resolveSlotTargets(slotName) {
+      function resolveSlotTargets(slotName, frameCache = null) {
+        if (frameCache?.targetsBySlot.has(slotName)) {
+          return frameCache.targetsBySlot.get(slotName)
+        }
+        const cacheAndReturn = (out) => {
+          if (frameCache) frameCache.targetsBySlot.set(slotName, out)
+          return out
+        }
+
         if (slotName === 'composer.left' || slotName === 'composer.right') {
-          return getComposers().map((comp) => ({
+          return cacheAndReturn(getComposers(frameCache).map((comp) => ({
             scope: comp.root,
             ctx: comp,
             mount(host, entry) {
@@ -232,16 +290,17 @@
                 })
               }
             },
-          }))
+          })))
         }
 
         if (slotName === 'composer.overlay') {
           const out = []
-          for (const root of document.querySelectorAll('[data-native-chat-root]')) {
+          const roots = frameCache ? frameCache.getChatRoots() : document.querySelectorAll('[data-native-chat-root]')
+          for (const root of roots) {
             const textarea = root.querySelector('[data-native-chat-prompt-editor], textarea, [contenteditable="true"]')
             const wrapper = textarea?.parentElement
             if (!wrapper) continue
-            const meta = extractChatMeta(root)
+            const meta = frameCache ? frameCache.getChatMeta(root) : extractChatMeta(root)
             out.push({
               scope: wrapper,
               ctx: { ...meta, textarea, wrapper },
@@ -251,7 +310,7 @@
               },
             })
           }
-          return out
+          return cacheAndReturn(out)
         }
 
         if (slotName === 'message.actions') {
@@ -273,7 +332,7 @@
               },
             })
           }
-          return out
+          return cacheAndReturn(out)
         }
 
         if (slotName === 'sidebar.top') {
@@ -290,7 +349,7 @@
               },
             })
           }
-          return out
+          return cacheAndReturn(out)
         }
 
         if (slotName === 'sidebar.list') {
@@ -306,7 +365,7 @@
               },
             })
           }
-          return out
+          return cacheAndReturn(out)
         }
 
         if (slotName === 'settings.pluginPage') {
@@ -325,10 +384,10 @@
               },
             })
           }
-          return out
+          return cacheAndReturn(out)
         }
 
-        return []
+        return cacheAndReturn([])
       }
 
       function unmountSlotEntry(entryId) {
@@ -347,10 +406,16 @@
         }
       }
 
-      function syncSlots() {
+      cleanupFns.push(() => {
+        for (const id of [...slotEntries.keys()]) unmountSlotEntry(id)
+        slotEntries.clear()
+        mountedSlotHosts.clear()
+      })
+
+      function syncSlots(frameCache = createFrameCache()) {
         const entries = [...slotEntries.values()].sort((a, b) => (a.priority - b.priority) || a.id.localeCompare(b.id))
         for (const entry of entries) {
-          const targets = resolveSlotTargets(entry.slot)
+          const targets = resolveSlotTargets(entry.slot, frameCache)
           let hosts = mountedSlotHosts.get(entry.id)
           if (!hosts) { hosts = new Set(); mountedSlotHosts.set(entry.id, hosts) }
 
@@ -392,18 +457,22 @@
       }
 
       function scheduleDomTick() {
-        if (rafScheduled) return
+        if (!mounted || rafScheduled) return
         rafScheduled = true
         const run = () => {
           rafScheduled = false
-          syncSlots()
-          notifyChatChangeIfNeeded()
+          rafId = null
+          rafTimerId = null
+          if (!mounted) return
+          const frameCache = createFrameCache()
+          syncSlots(frameCache)
+          notifyChatChangeIfNeeded(frameCache)
           for (const fn of domListeners) {
             try { fn() } catch (e) { console.error('[UIRuntime] dom listener error:', e) }
           }
         }
-        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run)
-        else setTimeout(run, 0)
+        if (typeof requestAnimationFrame === 'function') rafId = requestAnimationFrame(run)
+        else rafTimerId = setTimeout(run, 0)
       }
 
       const observer = new MutationObserver(scheduleDomTick)
@@ -412,10 +481,20 @@
           childList: true,
           subtree: true,
           attributes: true,
-          attributeFilter: ['data-native-chat-working', 'data-native-chat-session-id', 'data-native-chat-model', 'data-native-chat-agent'],
+          attributeFilter: ['data-native-chat-working', 'data-native-chat-session-id', 'data-native-chat-model', 'data-native-chat-agent', 'alt', 'aria-label'],
         })
       }
-      cleanupFns.push(() => observer.disconnect())
+      cleanupFns.push(() => {
+        mounted = false
+        if (rafId !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
+        if (rafTimerId !== null) clearTimeout(rafTimerId)
+        rafId = null
+        rafTimerId = null
+        rafScheduled = false
+        observer.disconnect()
+        domListeners.clear()
+        chatListeners.clear()
+      })
 
       function closePopover() {
         if (!openPopover) return
@@ -531,7 +610,7 @@
         }
       }
 
-      function showToast({ key = '', title = '', body = '', kind = 'info', autoCloseMs = 4000, action = null }) {
+      function showToast({ key = '', title = '', body = '', kind = 'info', autoCloseMs = 4000, action = null, actions = null }) {
         let stack = document.querySelector('.uir-toasts')
         if (!stack) {
           stack = document.createElement('div')
@@ -571,15 +650,29 @@
           el.appendChild(b)
         }
 
-        if (action && action.label) {
-          const actBtn = document.createElement('button')
-          actBtn.type = 'button'
-          actBtn.className = 'uir-toast-action'
-          actBtn.textContent = action.label
-          actBtn.addEventListener('click', () => {
-            try { action.onClick?.() } finally { removeEl(el) }
-          })
-          el.appendChild(actBtn)
+        const actionList = []
+        if (action && action.label) actionList.push(action)
+        if (Array.isArray(actions)) {
+          for (const a of actions) {
+            if (a && a.label) actionList.push(a)
+          }
+        }
+        if (actionList.length > 0) {
+          const wrap = actionList.length > 1 ? document.createElement('div') : el
+          if (wrap !== el) {
+            wrap.className = 'uir-toast-actions'
+            el.appendChild(wrap)
+          }
+          for (const item of actionList) {
+            const actBtn = document.createElement('button')
+            actBtn.type = 'button'
+            actBtn.className = 'uir-toast-action'
+            actBtn.textContent = item.label
+            actBtn.addEventListener('click', () => {
+              try { item.onClick?.() } finally { removeEl(el) }
+            })
+            wrap.appendChild(actBtn)
+          }
         }
 
         let timer = null
@@ -769,9 +862,11 @@
           document.body.appendChild(backdrop)
 
           let settled = false
+          const abort = () => finish(input ? null : false)
           const finish = (val) => {
             if (settled) return
             settled = true
+            openDialogs.delete(abort)
             document.removeEventListener('keydown', onKey, true)
             backdrop.remove()
             try { prevFocus?.focus?.() } catch {}
@@ -781,6 +876,7 @@
             if (ev.key === 'Escape') { ev.preventDefault(); finish(input ? null : false) }
             else if (ev.key === 'Enter' && inputEl && document.activeElement === inputEl) { ev.preventDefault(); finish(inputEl.value) }
           }
+          openDialogs.add(abort)
           document.addEventListener('keydown', onKey, true)
           backdrop.addEventListener('click', (ev) => { if (ev.target === backdrop) finish(input ? null : false) })
           cancelBtn.addEventListener('click', () => finish(input ? null : false))
@@ -790,6 +886,12 @@
           else okBtn.focus?.()
         })
       }
+      cleanupFns.push(() => {
+        for (const abort of [...openDialogs]) {
+          try { abort() } catch {}
+        }
+        openDialogs.clear()
+      })
 
       // --- Settings Page Form Builders ---
       const settingsUi = {
@@ -865,6 +967,7 @@
           },
           getStore,
           getReactProps: fiberPropsOf,
+          findReactProps,
           fiberPropsOf,
           getComposers,
           checkHealth,

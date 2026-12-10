@@ -200,6 +200,17 @@
   border-color: var(--uir-error-color, var(--destructive, #ef4444));
 }
 
+:where(.uir-toast-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+:where(.uir-toast-actions .uir-toast-action) {
+  margin-top: 0;
+}
+
 :where(.uir-toast-action) {
   margin-top: 6px;
   padding: 2px 8px;

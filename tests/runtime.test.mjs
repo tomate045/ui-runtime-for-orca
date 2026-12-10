@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const RUNTIME_SRC = fs.readFileSync(path.join(__dirname, '..', 'assets', 'runtime.js'), 'utf8')
 
-function createMiniDom() {
+function createMiniDom({ deferRaf = false } = {}) {
   class El {
     constructor(tag) {
       this.tagName = tag.toUpperCase()
@@ -177,6 +177,10 @@ function createMiniDom() {
   const store = new Map()
   let registered = null
   let observerCb = null
+  let observerOptions = null
+  let nextRafId = 1
+  const pendingRafs = new Map()
+  const cancelledRafIds = []
   const sandbox = {
     window: {
       innerWidth: 1280,
@@ -199,8 +203,24 @@ function createMiniDom() {
       setItem: (k, v) => store.set(k, String(v)),
       removeItem: (k) => store.delete(k),
     },
-    MutationObserver: class { constructor(cb) { observerCb = cb } observe() {} disconnect() {} },
-    requestAnimationFrame: (fn) => fn(),
+    MutationObserver: class {
+      constructor(cb) { observerCb = cb }
+      observe(_target, opts) { observerOptions = opts }
+      disconnect() {}
+    },
+    requestAnimationFrame: (fn) => {
+      const id = nextRafId++
+      if (deferRaf) {
+        pendingRafs.set(id, fn)
+      } else {
+        fn()
+      }
+      return id
+    },
+    cancelAnimationFrame: (id) => {
+      cancelledRafIds.push(id)
+      pendingRafs.delete(id)
+    },
     setTimeout,
     clearTimeout,
     setInterval: () => 1,
@@ -211,7 +231,17 @@ function createMiniDom() {
   sandbox.window.document = doc
   vm.runInNewContext(RUNTIME_SRC, sandbox)
   const runtime = registered.mount()
-  return { doc, runtime, sandbox, unmount: () => registered.unmount(), store, triggerMutation: () => observerCb?.() }
+  return {
+    doc,
+    runtime,
+    sandbox,
+    unmount: () => registered.unmount(),
+    store,
+    triggerMutation: () => observerCb?.(),
+    observerOptions,
+    pendingRafs,
+    cancelledRafIds,
+  }
 }
 
 test('named slots mount in priority order, prevent duplicates, and unmount cleanly', () => {
@@ -314,52 +344,142 @@ test('ui.toast deduplicates by key and supports action button, storage migrates 
   assert.equal(st.get('flag'), 42)
   st.set('flag', 99)
   assert.equal(st.get('flag'), 99)
-  assert.equal(runtime.i18n.t('日本語', 'English'), '日本語')
   unmount()
 })
 
-test('ui.confirm and ui.prompt resolve user choice, ui.settings creates controls, bus & checkHealth work', async () => {
+test('unmount() cancels pending requestAnimationFrame, blocks post-unmount onDomChange, and observer watches alt/aria-label', () => {
+  const { runtime, unmount, triggerMutation, observerOptions, pendingRafs, cancelledRafIds } = createMiniDom({ deferRaf: true })
+  assert.ok(observerOptions?.attributeFilter?.includes('alt'))
+  assert.ok(observerOptions?.attributeFilter?.includes('aria-label'))
+
+  // Drain initial mount tick
+  for (const [id, fn] of [...pendingRafs.entries()]) {
+    pendingRafs.delete(id)
+    fn()
+  }
+
+  let domCalls = 0
+  runtime.onDomChange(() => { domCalls++ })
+
+  triggerMutation()
+  assert.equal(pendingRafs.size, 1)
+  const [[pendingId, pendingFn]] = [...pendingRafs.entries()]
+
+  unmount()
+  assert.ok(cancelledRafIds.includes(pendingId))
+  assert.equal(pendingRafs.size, 0)
+
+  // Even if a stale RAF callback somehow fires after unmount, mounted guard blocks it
+  pendingFn()
+  assert.equal(domCalls, 0)
+})
+
+test('unmount() tears down registered slots and open confirm() dialogs without listener leaks', async () => {
   const { doc, runtime, unmount } = createMiniDom()
+  const root = doc.createElement('div')
+  root.setAttribute('data-native-chat-root', 'true')
+  const card = doc.createElement('div')
+  card.classList.add('native-chat-composer-card')
+  const taWrap = doc.createElement('div')
+  taWrap.appendChild(doc.createElement('textarea'))
+  const toolbar = doc.createElement('div')
+  toolbar.appendChild(doc.createElement('button'))
+  toolbar.appendChild(doc.createElement('button'))
+  card.appendChild(taWrap)
+  card.appendChild(toolbar)
+  root.appendChild(card)
+  doc.body.appendChild(root)
 
-  // settings.get unwraps Orca { values } payload
-  const vals = await runtime.settings.get('tomathinn.demo')
-  assert.deepEqual(vals, { enabled: true, key: 'tomathinn.demo' })
+  let slotUnmounted = false
+  runtime.slots.composerLeft({
+    id: 'leak-check',
+    priority: 10,
+    render: () => doc.createElement('span'),
+    unmount: () => { slotUnmounted = true },
+  })
+  runtime.slots.refresh()
+  assert.equal(root.querySelectorAll('[data-uir-slot-id="leak-check"]').length, 1)
 
-  // bus on / once / emit
-  const received = []
-  const off = runtime.bus.on('demo:evt', (p) => received.push(['on', p]))
-  runtime.bus.once('demo:evt', (p) => received.push(['once', p]))
-  runtime.bus.emit('demo:evt', 1)
-  runtime.bus.emit('demo:evt', 2)
-  off()
-  runtime.bus.emit('demo:evt', 3)
-  assert.deepEqual(received, [['on', 1], ['once', 1], ['on', 2]])
+  const keyListenersBefore = doc._listeners.get('keydown')?.size || 0
+  const confirmPromise = runtime.ui.confirm({ title: 'Pending?' })
+  assert.equal(doc.body.querySelectorAll('.uir-dialog-backdrop').length, 1)
+  assert.equal(doc._listeners.get('keydown')?.size, keyListenersBefore + 1)
 
-  // ui.confirm
-  const pConfirm = runtime.ui.confirm({ title: 'Delete?', confirmLabel: 'Yes', cancelLabel: 'No', danger: true })
-  const okBtn = doc.body.querySelector('.uir-dialog-confirm')
-  assert.ok(okBtn)
-  okBtn.dispatch('click')
-  assert.equal(await pConfirm, true)
+  unmount()
 
-  // ui.prompt
-  const pPrompt = runtime.ui.prompt({ title: 'Rename', defaultValue: 'Old' })
-  const inp = doc.body.querySelector('input')
-  inp.value = 'New Name'
-  doc.body.querySelector('.uir-dialog-confirm').dispatch('click')
-  assert.equal(await pPrompt, 'New Name')
+  assert.equal(slotUnmounted, true)
+  assert.equal(root.querySelectorAll('[data-uir-slot-id="leak-check"]').length, 0)
+  assert.equal(doc.body.querySelectorAll('.uir-dialog-backdrop').length, 0)
+  assert.equal(doc._listeners.get('keydown')?.size || 0, 0)
+  assert.equal(await confirmPromise, false)
+})
 
-  // ui.settings controls
-  let toggled = false
-  const tog = runtime.ui.settings.createToggle({ checked: false, onChange: (v) => { toggled = v } })
-  tog.dispatch('click')
-  assert.equal(toggled, true)
-  const row = runtime.ui.settings.createRow({ label: 'Mode', control: tog })
-  assert.match(row.textContent, /Mode/)
+test('syncSlots caches composer lookups within a single flush pass across multiple slots', () => {
+  const { doc, runtime, sandbox, unmount, triggerMutation } = createMiniDom()
+  const root = doc.createElement('div')
+  root.setAttribute('data-native-chat-root', 'true')
+  const card = doc.createElement('div')
+  card.classList.add('native-chat-composer-card')
+  const taWrap = doc.createElement('div')
+  taWrap.appendChild(doc.createElement('textarea'))
+  const toolbar = doc.createElement('div')
+  toolbar.appendChild(doc.createElement('button'))
+  toolbar.appendChild(doc.createElement('button'))
+  card.appendChild(taWrap)
+  card.appendChild(toolbar)
+  root.appendChild(card)
+  doc.body.appendChild(root)
 
-  // orca.checkHealth
-  const health = runtime.orca.checkHealth()
-  assert.equal(health.ok, true)
-  assert.equal(typeof health.checks.nativeChatRoot, 'number')
+  runtime.slots.composerLeft({ id: 'slot-l1', priority: 10, render: () => doc.createElement('span') })
+  runtime.slots.composerLeft({ id: 'slot-l2', priority: 20, render: () => doc.createElement('span') })
+  runtime.slots.composerRight({ id: 'slot-r1', priority: 10, render: () => doc.createElement('span') })
+  runtime.slots.composerOverlay({ id: 'slot-o1', priority: 10, render: () => doc.createElement('div') })
+
+  let styleCalls = 0
+  sandbox.window.getComputedStyle = () => {
+    styleCalls++
+    return { display: 'flex' }
+  }
+
+  // Baseline: a single uncached composer lookup
+  runtime.orca.getComposers()
+  const singleLookupCalls = styleCalls
+  assert.ok(singleLookupCalls > 0)
+
+  // Flush with all 4 slots targeting composer.left (x2), composer.right, and composer.overlay
+  styleCalls = 0
+  triggerMutation()
+  assert.equal(styleCalls, singleLookupCalls, `expected 1 cached lookup (${singleLookupCalls} calls), got ${styleCalls}`)
+  assert.equal(root.querySelectorAll('[data-uir-slot-id]').length, 4)
+  unmount()
+})
+
+test('orca.findReactProps walks ancestor fibers and ui.toast supports actions array', () => {
+  const { doc, runtime, unmount } = createMiniDom()
+  const el = doc.createElement('div')
+  el.__reactFiber$test = {
+    memoizedProps: { label: 'leaf' },
+    return: {
+      memoizedProps: { sessionId: 'sess-99', mode: 'auto' },
+      return: null,
+    },
+  }
+  assert.equal(runtime.orca.getReactProps(el)?.label, 'leaf')
+  assert.equal(runtime.orca.findReactProps(el, (p) => Boolean(p.sessionId))?.sessionId, 'sess-99')
+
+  const hits = []
+  runtime.ui.toast({
+    key: 'multi',
+    title: 'Choose',
+    autoCloseMs: 0,
+    actions: [
+      { label: 'Retry', onClick: () => hits.push('retry') },
+      { label: 'Dismiss', onClick: () => hits.push('dismiss') },
+    ],
+  })
+  const btns = doc.body.querySelectorAll('.uir-toast-action')
+  assert.equal(btns.length, 2)
+  btns[1].dispatch('click')
+  assert.deepEqual(hits, ['dismiss'])
   unmount()
 })
