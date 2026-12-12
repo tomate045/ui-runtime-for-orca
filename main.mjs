@@ -7,7 +7,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ASSETS_SRC = path.join(__dirname, 'assets')
 const PLUGIN_KEY = 'tomathinn.ui-runtime'
 const MODULE_ID = 'ui-runtime'
-const VERSION = '1.2.0'
+const VERSION = '1.2.1'
 
 function findOrcaDir() {
   const candidates = [
