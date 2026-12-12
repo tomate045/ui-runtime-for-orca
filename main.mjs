@@ -5,9 +5,20 @@ import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ASSETS_SRC = path.join(__dirname, 'assets')
-const PLUGIN_KEY = 'tomathinn.ui-runtime'
+// Orca installs workers under plugins/<registered key>/<content hash>/.
+// Git installs can use the repository owner instead of the manifest publisher.
+function registeredKey(root) {
+  const { id, publisher } = JSON.parse(fs.readFileSync(path.join(root, 'orca-plugin.json'), 'utf8'))
+  const parent = path.dirname(root)
+  const key = path.basename(parent)
+  if (path.basename(path.dirname(parent)) === 'plugins' &&
+      /^[a-f0-9]{64}$/i.test(path.basename(root)) &&
+      key.endsWith('.' + id) && key.length > id.length + 1) return key
+  return publisher + '.' + id
+}
+const PLUGIN_KEY = registeredKey(path.dirname(fileURLToPath(import.meta.url)))
 const MODULE_ID = 'ui-runtime'
-const VERSION = '1.2.1'
+const VERSION = '1.2.2'
 
 function findOrcaDir() {
   const candidates = [
