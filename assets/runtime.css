@@ -165,7 +165,7 @@
   align-items: center;
   gap: 8px;
 }
-:where(.uir-menu-item svg) { width: 15px; height: 15px; flex: none; }
+:where(.uir-menu-item svg) { width: 14px; height: 14px; flex: none; }
 
 :where(.uir-menu-desc) {
   margin-top: 0.125rem;

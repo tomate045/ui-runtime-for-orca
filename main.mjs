@@ -18,7 +18,7 @@ function registeredKey(root) {
 }
 const PLUGIN_KEY = registeredKey(path.dirname(fileURLToPath(import.meta.url)))
 const MODULE_ID = 'ui-runtime'
-const VERSION = '1.4.0'
+const VERSION = '1.4.2'
 
 function findOrcaDir() {
   const candidates = [

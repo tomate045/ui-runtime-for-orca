@@ -528,9 +528,16 @@ test('ui.openPopoverPanel opens dialog, toggles closed, supports reposition, and
   assert.equal(trigger.getAttribute('aria-expanded'), 'false')
   assert.equal(closed, 1)
 
-  const h2 = runtime.ui.openPopoverPanel({ trigger, content: 'second' })
+  let exiting
+  const h2 = runtime.ui.openPopoverPanel({ trigger, content: 'second', exit(el) {
+    exiting = el
+    return { finished: Promise.resolve() }
+  } })
+  assert.equal(h2.el.dataset.placement, 'top')
   assert.equal(h2.isOpen(), true)
   h2.close()
+  assert.equal(exiting, h2.el)
+  assert.equal(exiting.inert, true)
   assert.equal(h2.isOpen(), false)
   assert.equal(trigger.getAttribute('aria-expanded'), 'false')
   unmount()

@@ -1,12 +1,12 @@
 {
   "manifestVersion": 2,
   "id": "ui-runtime",
-  "publisher": "tomathinn",
+  "publisher": "tomate045",
   "author": {
-    "name": "tomathinn"
+    "name": "tomate045"
   },
   "name": "UI Runtime",
-  "version": "1.4.0",
+  "version": "1.4.2",
   "description": "UI Module Loader 上で動く共通ランタイム・UIスロット・純正準拠コンポーネントを提供します。",
   "repository": "https://github.com/tomate045/ui-runtime-for-orca",
   "engines": {

@@ -1,8 +1,8 @@
-// UI Runtime v1.4.0 — shared Orca adapters, named UI slots, native-look primitives, layered styles & utilities
+// UI Runtime v1.4.2 — shared Orca adapters, named UI slots, native-look primitives, layered styles & utilities
 (() => {
   if (!window.UIModuleLoader?.register) return
 
-  const RUNTIME_VERSION = '1.4.0'
+  const RUNTIME_VERSION = '1.4.2'
   const LAYER_ORDER = { runtime: 0, theme: 20, feature: 50, override: 80 }
 
   const ICONS = {
@@ -524,7 +524,7 @@
           childList: true,
           subtree: true,
           attributes: true,
-          attributeFilter: ['data-native-chat-working', 'data-native-chat-session-id', 'data-native-chat-model', 'data-native-chat-agent', 'alt', 'aria-label'],
+          attributeFilter: ['data-native-chat-working', 'data-native-chat-session-id', 'data-native-chat-model', 'data-native-chat-agent', 'data-native-chat-provider', 'data-agent-icon', 'alt', 'aria-label'],
         })
       }
       cleanupFns.push(() => {
@@ -542,9 +542,16 @@
 
       function closePopover(restore = false) {
         if (!openPopover) return
-        const { menu, trigger, onClose, context } = openPopover
+        const { menu, trigger, onClose, context, exit } = openPopover
         openPopover = null
-        menu.remove()
+        if (exit) {
+          menu.inert = true
+          try {
+            const animation = exit(menu)
+            if (animation) animation.finished.then(() => menu.remove(), () => menu.remove())
+            else menu.remove()
+          } catch { menu.remove() }
+        } else menu.remove()
         if (!context) trigger.setAttribute('aria-expanded', 'false')
         onClose?.()
         if (restore && trigger?.isConnected) {
@@ -595,7 +602,7 @@
       })
 
       function openContextMenu({ x, y, groups, menu = document.createElement('div'),
-        trigger = document.activeElement, separatorClass = 'uir-menu-separator', onClose }) {
+        trigger = document.activeElement, separatorClass = 'uir-menu-separator', onClose, exit }) {
         closePopover()
         menu.classList.add('uir-menu', 'uir-context')
         menu.setAttribute('role', 'menu')
@@ -626,7 +633,7 @@
           menu.style.top = Math.max(4, Math.min(y, window.innerHeight - menu.offsetHeight - 4)) + 'px'
         }
         document.body.appendChild(menu)
-        openPopover = { menu, trigger, context: true, onClose, reposition }
+        openPopover = { menu, trigger, context: true, onClose, exit, reposition }
         reposition()
         menu.querySelector('button:not(:disabled)')?.focus()
         return { el: menu, close, reposition }
@@ -692,9 +699,10 @@
         const top = Math.max(8, Math.min(rawTop, vh - mr.height - 8))
         el.style.left = `${left}px`
         el.style.top = `${top}px`
+        el.dataset.placement = useTop ? 'top' : 'bottom'
       }
 
-      function openPopoverPanel({ trigger, ariaLabel = 'Popover', content = null, className = '', variant = 'floating', side = 'top', align = 'start', sideOffset = 8, onClose } = {}) {
+      function openPopoverPanel({ trigger, ariaLabel = 'Popover', content = null, className = '', variant = 'floating', side = 'top', align = 'start', sideOffset = 8, onClose, exit } = {}) {
         if (!trigger) return null
         if (openPopover?.trigger === trigger) { closePopover(); return null }
         closePopover()
@@ -717,7 +725,7 @@
         positionPopover(panel, trigger, { side, align, sideOffset })
         trigger.setAttribute('aria-haspopup', 'dialog')
         trigger.setAttribute('aria-expanded', 'true')
-        openPopover = { menu: panel, trigger, onClose, reposition }
+        openPopover = { menu: panel, trigger, onClose, reposition, exit }
         return {
           el: panel,
           reposition,

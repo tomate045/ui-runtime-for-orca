@@ -1,5 +1,7 @@
 # UI Runtime for Orca
 
+![UI Runtime](overview.png)
+
 [UI Module Loader for Orca](https://github.com/tomate045/ui-module-loader-for-orca) 上で動作する共通ランタイム・名前付き UI スロット・Orca 純正準拠 UI プリミティブです。  
 特定のテーマ系プラグイン（`Chat UI Enhance` 等）に依存せず、素の Orca の CSS 変数＋低詳細度 `:where(...)`＋`--uir-*` カスタム変数で構成されています。
 
@@ -25,7 +27,7 @@ orca plugin install https://github.com/tomate045/ui-runtime-for-orca
 ```json
 {
   "id": "my-feature",
-  "pluginKey": "tomathinn.my-feature",
+  "pluginKey": "tomate045.my-feature",
   "version": "1.0.0",
   "loaderApi": 1,
   "layer": "feature",
@@ -69,7 +71,7 @@ orca plugin install https://github.com/tomate045/ui-runtime-for-orca
 |---|---|
 | `orca` | `getActiveChat()`, `onChatChange(fn, { immediate })`, `getStore()`, `getReactProps(el)`, `checkHealth()` |
 | `slots` | `composerLeft`, `composerRight`, `composerOverlay`, `messageActions`, `statusBar`, `sidebarTop`, `sidebarList`, `settingsPluginPage(pluginId, opts)`, `register(name, opts)`, `refresh()`, `list()` |
-| `ui` | `openContextMenu`, `usageChip`, `usageMeter`, `formatResetCountdown`, `createToolbarButton`, `createPopoverMenu`, `openPopoverMenu`, `openPopoverPanel` (variant: `floating` / `panel` / `picker`), `closePopover`, `confirm`, `prompt`, `toast`, `icon(name)`, `settings.{createRow,createSelect,createToggle}` |
+| `ui` | `openContextMenu`, `usageChip`, `usageMeter`, `formatResetCountdown`, `createToolbarButton`, `createPopoverMenu`, `openPopoverMenu`, `openPopoverPanel` (任意の exit(panel) は終了時の Animation を返す。variant: `floating` / `panel` / `picker`), `closePopover`, `confirm`, `prompt`, `toast`, `icon(name)`, `settings.{createRow,createSelect,createToggle}` |
 | `styles` | `inject(id, cssText, { layer })`, `remove(id)`, `list()`（層順: `runtime` → `theme` → `feature` → `override`） |
 | `settings` | `get(pluginKey)`, `watch(pluginKey, fn)`（設定画面表示中・フォーカス時のみ軽量同期） |
 | `bus` | `on(event, fn)`, `once(event, fn)`, `off(event, fn)`, `emit(event, payload)` |
@@ -81,7 +83,7 @@ orca plugin install https://github.com/tomate045/ui-runtime-for-orca
 - `onDomChange(fn, { selector, ignore })` は指定範囲の変更をフレームごとにまとめます。`ignore` に一致する要素内の変更は通知しません。どちらの指定も省略できます。
 - `ui.usageChip({ label, percent, usedPercent, resetAt, countdown, warning, critical, classes })` はラベル・メーター・割合・残り時間をまとめた要素を返します。残量を表示する場合は警告判定用に使用率を `usedPercent` で渡します。`countdown` は `resetAt` より優先されます。`classes` で chip / label / track / value / time にクラスを追加できます。
 - `ui.usageMeter({ percent, tone, className, fillClass })` はバー単体を返します。`ui.formatResetCountdown(iso)` は残り時間を短く表示します。
-- `ui.openContextMenu({ x, y, groups, trigger, onClose })` は画面内の座標にメニューを開きます。`groups` は項目の配列をまとめた配列です。項目には `{ label, onSelect, disabled, danger }` または独自のボタン要素を渡せます。独自ボタンは `role="menuitem"` を指定し、選択時に戻り値の `close(true)` で閉じます。`menu` と `separatorClass` で外観を変更できます。
+- `ui.openContextMenu({ x, y, groups, trigger, onClose })` は画面内の座標にメニューを開きます。`groups` は項目の配列をまとめた配列です。項目には `{ label, onSelect, disabled, danger }` または独自のボタン要素を渡せます。独自ボタンは `role="menuitem"` を指定し、選択時に戻り値の `close(true)` で閉じます。`menu` と `separatorClass` で外観を変更できます。exit(menu) が Web Animations の Animation を返す場合、操作はすぐに解除し、終了またはキャンセル時に要素を取り除きます。
 
 ## マニフェスト規約・一括検証
 - `orca-plugin.json` の `id` は `orca-` 始まり禁止、`contributes.events` は `[{ "on": "workspace.changed" }]` 形式を使用してください。
