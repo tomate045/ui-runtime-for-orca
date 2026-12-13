@@ -1,8 +1,8 @@
-// UI Runtime v1.4.2 — shared Orca adapters, named UI slots, native-look primitives, layered styles & utilities
+// UI Runtime v1.5.0 — shared Orca adapters, named UI slots, native-look primitives, layered styles & utilities
 (() => {
   if (!window.UIModuleLoader?.register) return
 
-  const RUNTIME_VERSION = '1.4.2'
+  const RUNTIME_VERSION = '1.5.0'
   const LAYER_ORDER = { runtime: 0, theme: 20, feature: 50, override: 80 }
 
   const ICONS = {
@@ -498,6 +498,7 @@
           })) pendingDom.add(listener)
         }
         if (!mounted || rafScheduled) return
+        if (records && !pendingDom.size && !slotEntries.size && !chatListeners.size) return
         rafScheduled = true
         const run = () => {
           rafScheduled = false
@@ -750,42 +751,70 @@
         }
       }
 
-      function showToast({ key = '', title = '', body = '', kind = 'info', autoCloseMs = 4000, action = null, actions = null }) {
-        let stack = document.querySelector('.uir-toasts')
+      const exitAnimation = (el, variable = '--uir-dur-quick') => {
+        if (!el.isConnected || !el.animate) return null
+        const style = getComputedStyle(el)
+        const duration = parseFloat(style.getPropertyValue(variable))
+        return duration > 0 ? el.animate([{ opacity: style.opacity }, { opacity: 0 }],
+          { duration, easing: 'ease-out', fill: 'forwards' }) : null
+      }
+      const dismiss = (el, after, variable) => {
+        el.inert = true
+        const remove = () => { el.remove(); after?.() }
+        const animation = exitAnimation(el, variable)
+        if (animation) animation.finished.then(remove, remove)
+        else remove()
+      }
+
+      function isJa(preferred) {
+        const lang = preferred || getStore()?.getState()?.settings?.uiLanguage || document.documentElement?.lang
+        const code = String(lang || '').trim().toLowerCase()
+        if (code && !['auto','default','system'].includes(code)) return /(?:^|[/:_-])ja(?:[-_]|$)/.test(code)
+        return /^ja/i.test(document.documentElement?.lang || navigator.language || 'ja')
+      }
+
+      function showToast({ key = '', title = '', body = '', kind = 'info', autoCloseMs = 4000, action = null, actions = null,
+        classPrefix = 'uir', compact = false, closeLabel = '', exitVariable, dedupe = false }) {
+        if (key && classPrefix !== 'uir') key = classPrefix + ':' + key
+        const cls = classPrefix + '-toast'
+        if (dedupe && key && toastsByKey.has(key)) return
+        let stack = document.querySelector('.' + cls + 's')
         if (!stack) {
           stack = document.createElement('div')
-          stack.className = 'uir-toasts'
+          stack.className = cls + 's'
           document.body.appendChild(stack)
         }
         const removeEl = (el) => {
           if (key && toastsByKey.get(key)?.el === el) toastsByKey.delete(key)
-          el.remove()
-          if (!stack.firstElementChild) stack.remove()
+          const done = () => { if (!stack.firstElementChild) stack.remove() }
+          if (exitVariable) dismiss(el, done, exitVariable)
+          else { el.remove(); done() }
         }
 
         let el = null
         if (key && toastsByKey.has(key)) {
           const prev = toastsByKey.get(key)
           clearTimeout(prev.timer)
-          el = prev.el
-          el.innerHTML = ''
+          el = document.createElement("div")
+          prev.el.remove()
+          stack.appendChild(el)
         } else {
           el = document.createElement('div')
           stack.appendChild(el)
         }
 
-        el.className = `uir-toast uir-toast-${kind}`
+        el.className = cls + ' ' + cls + '-' + kind + (compact ? ' ' + cls + '-compact' : '')
         el.setAttribute('role', kind === 'error' ? 'alert' : 'status')
         if (key) el.dataset.uirToastKey = key
 
         const t = document.createElement('div')
-        t.className = 'uir-toast-title'
+        t.className = cls + '-title'
         t.textContent = title
         el.appendChild(t)
 
         if (body) {
           const b = document.createElement('div')
-          b.className = 'uir-toast-body'
+          b.className = cls + '-body'
           b.textContent = body
           el.appendChild(b)
         }
@@ -797,19 +826,27 @@
             if (a && a.label) actionList.push(a)
           }
         }
+        if (closeLabel && (!compact || actionList.length)) actionList.unshift({ label: closeLabel })
         if (actionList.length > 0) {
-          const wrap = actionList.length > 1 ? document.createElement('div') : el
+          const wrap = actionList.length > 1 || closeLabel ? document.createElement('div') : el
           if (wrap !== el) {
-            wrap.className = 'uir-toast-actions'
+            wrap.className = cls + '-actions'
             el.appendChild(wrap)
           }
           for (const item of actionList) {
             const actBtn = document.createElement('button')
             actBtn.type = 'button'
-            actBtn.className = 'uir-toast-action'
+            actBtn.className = cls + '-action'
             actBtn.textContent = item.label
-            actBtn.addEventListener('click', () => {
-              try { item.onClick?.() } finally { removeEl(el) }
+            if (item.primary) actBtn.dataset.primary = ''
+            actBtn.addEventListener('click', async () => {
+              actBtn.disabled = true
+              clearTimeout(timer)
+              try {
+                const result = item.onClick?.()
+                if (result?.then) await result
+                removeEl(el)
+              } catch { actBtn.disabled = false }
             })
             wrap.appendChild(actBtn)
           }
@@ -864,18 +901,23 @@
         }
       }
 
+      const refreshListeners = new Set()
+      function refreshSettings() {
+        for (const key of settingsWatchers.keys()) void fetchPluginSettings(key)
+        for (const fn of refreshListeners) { try { fn() } catch {} }
+      }
       let settingsTimer = null
       function ensureSettingsPoller() {
         if (settingsTimer) return
         settingsTimer = setInterval(() => {
-          if (settingsWatchers.size === 0) return
-          if (!document.querySelector('.settings-view-shell')) return
-          for (const key of settingsWatchers.keys()) void fetchPluginSettings(key)
-        }, 1500)
+          if ((!settingsWatchers.size && !refreshListeners.size) || document.visibilityState === 'hidden') return
+          if (document.querySelector('.settings-view-shell')) refreshSettings()
+        }, 1200)
       }
-      const onFocusRefreshSettings = () => {
-        for (const key of settingsWatchers.keys()) void fetchPluginSettings(key)
-      }
+      const onFocusRefreshSettings = refreshSettings
+      const onVisible = () => { if (document.visibilityState === 'visible') refreshSettings() }
+      document.addEventListener?.('visibilitychange', onVisible)
+      cleanupFns.push(() => { document.removeEventListener?.('visibilitychange', onVisible); refreshListeners.clear() })
       window.addEventListener?.('focus', onFocusRefreshSettings)
       cleanupFns.push(() => {
         if (settingsTimer) clearInterval(settingsTimer)
@@ -1096,6 +1138,54 @@
         return `${mins}m`
       }
 
+      // Orca StatusBar provider row: icon, optional meter, windows, extras, warning.
+      // Read current host props, avoiding stale alternate fibers and localized text.
+      function readUsageDisplay(trigger) {
+        for (const host of trigger.querySelectorAll?.('span.inline-flex') || []) {
+          const parts = fiberPropsOf(host)?.children
+          if (!Array.isArray(parts) || !parts[0]?.props?.provider) continue
+          const body = parts[2]
+          const mode = body?.props?.display ?? body?.[0]?.props?.children?.[1]?.props?.display
+          if (mode === 'used' || mode === 'remaining') return mode
+        }
+        return /残り|\bRemaining\b/i.test(trigger.textContent || '') ? 'remaining' : 'used'
+      }
+
+      function readUsageRows(trigger) {
+        const rows = []
+        for (const host of trigger.querySelectorAll('span.inline-flex')) {
+          const parts = fiberPropsOf(host)?.children
+          if (!Array.isArray(parts) || parts.length !== 5 || !parts[0]?.props?.provider) continue
+          const body = parts[2]
+          const windows = []
+          const add = (key, w, display) => {
+            if (!Number.isFinite(w?.usedPercent) || !['used', 'remaining'].includes(display)) return false
+            const usedPercent = Math.max(0, Math.min(100, w.usedPercent))
+            const reset = w.resetsAt
+            const resetAt = Number.isFinite(reset) ? new Date(reset < 1e11 ? reset * 1000 : reset).toJSON() : reset
+            windows.push({ key, display, usedPercent, percent: Math.round(display === 'used' ? usedPercent : 100 - usedPercent), resetAt })
+            return true
+          }
+          if (Array.isArray(body)) {
+            if (!body.every(fragment => {
+              const p = fragment?.props?.children?.[1]?.props
+              if (!p || !fragment.key) return false
+              const key = ['headline', 'fallback'].includes(fragment.key) ? p.label : fragment.key
+              return add(key || '', p.w, p.display)
+            })) continue
+          } else {
+            const p = body?.props
+            if (!p?.limits || !p.template?.startsWith?.('«CUE»')) continue
+            for (const key of ['session', 'weekly', 'fableWeekly', 'monthly']) add(key, p.limits[key], p.display)
+          }
+          if (!windows.length) continue
+          const nodes = [...host.children].filter(el => !el.hasAttribute('data-uir-replacement'))
+          const end = nodes.length - (parts[4] ? 1 : 0) - (parts[3] ? 2 : 0)
+          if (end > 1) rows.push({ host, sources: nodes.slice(1, end), windows })
+        }
+        return rows
+      }
+
       function usageMeter({ percent, className = '', fillClass = '', tone = '' }) {
         const track = document.createElement('span')
         track.className = ('uir-usage-track ' + className).trim()
@@ -1201,6 +1291,7 @@
             if (onClick) btn.addEventListener('click', onClick)
             return btn
           },
+          exitAnimation, dismiss, readUsageDisplay, readUsageRows,
           usageChip,
           usageMeter,
           formatResetCountdown,
@@ -1221,6 +1312,11 @@
         },
         settings: {
           get: fetchPluginSettings,
+          onRefresh(fn) {
+            refreshListeners.add(fn)
+            ensureSettingsPoller()
+            return () => refreshListeners.delete(fn)
+          },
           watch(pluginKey, fn) {
             let set = settingsWatchers.get(pluginKey)
             if (!set) { set = new Set(); settingsWatchers.set(pluginKey, set) }
@@ -1239,8 +1335,8 @@
           return fn({ pluginKey, commandId, args, timeoutMs })
         },
         i18n: {
-          isJa: () => /^ja/i.test(document.documentElement?.lang || navigator.language || ''),
-          t: (ja, en) => (/^ja/i.test(document.documentElement?.lang || navigator.language || '') ? ja : en),
+          isJa,
+          t: (ja, en) => isJa() ? ja : en,
         },
         storage(prefix) {
           const p = `uml:${prefix}:`

@@ -6,11 +6,11 @@
     "name": "tomate045"
   },
   "name": "UI Runtime",
-  "version": "1.4.2",
+  "version": "1.5.0",
   "description": "UI Module Loader 上で動く共通ランタイム・UIスロット・純正準拠コンポーネントを提供します。",
   "repository": "https://github.com/tomate045/ui-runtime-for-orca",
   "engines": {
-    "orca": ">=1.4.274"
+    "orca": ">=1.5.074"
   },
   "execution": "trusted-worker",
   "main": "main.mjs",
