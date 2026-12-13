@@ -71,19 +71,58 @@
   color: var(--uir-warning-color, var(--status-warning, #f59e0b));
 }
 
-:where(.uir-menu) {
+/* Orca uses separate surfaces for menus, floating content, panels and dialogs. */
+:where(:root) {
+  --uir-menu-elevation: 0 1px 2px rgb(0 0 0 / 4%), 0 8px 24px rgb(0 0 0 / 8%);
+  --uir-menu-highlight: rgb(0 0 0 / 8%);
+  --uir-floating-elevation: 0 16px 36px rgb(0 0 0 / 24%), inset 0 1px 0 rgb(255 255 255 / 14%);
+  --uir-panel-elevation: 0 22px 52px rgb(0 0 0 / 16%), 0 5px 14px rgb(0 0 0 / 8%);
+  --uir-dialog-elevation: 0 20px 60px rgb(0 0 0 / 28%), inset 0 1px 0 rgb(255 255 255 / 8%);
+}
+:where(.dark) {
+  --uir-menu-elevation: 0 12px 32px rgb(0 0 0 / 45%);
+  --uir-menu-highlight: rgb(255 255 255 / 14%);
+  --uir-floating-elevation: 0 20px 44px rgb(0 0 0 / 42%), inset 0 1px 0 rgb(255 255 255 / 4%);
+  --uir-panel-elevation: 0 22px 52px rgb(0 0 0 / 62%), 0 5px 14px rgb(0 0 0 / 38%);
+  --uir-dialog-elevation: 0 24px 72px rgb(0 0 0 / 55%), inset 0 1px 0 rgb(255 255 255 / 6%);
+}
+
+:where(.uir-menu, .uir-popover) {
   position: fixed;
-  z-index: 9999;
-  width: var(--uir-menu-width, 18rem);
-  max-width: calc(100vw - 16px);
-  padding: 0.25rem;
-  border-radius: var(--uir-menu-radius, var(--radius-md, 0.5rem));
-  border: 1px solid var(--uir-menu-border, var(--border, rgba(255, 255, 255, 0.14)));
-  background: var(--uir-menu-bg, var(--popover, var(--background, #1c1c1e)));
-  color: var(--uir-menu-fg, var(--popover-foreground, var(--foreground, #f4f4f5)));
-  box-shadow: var(--uir-menu-shadow, 0 10px 25px -5px rgba(0, 0, 0, 0.35), 0 4px 10px -4px rgba(0, 0, 0, 0.25));
+  max-width: calc(100vw - 1rem);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
   box-sizing: border-box;
   font-family: inherit;
+  color: var(--uir-popover-fg, var(--popover-foreground, inherit));
+  -webkit-app-region: no-drag;
+}
+:where(.uir-popover) {
+  z-index: 60;
+  border-radius: var(--uir-popover-radius, var(--radius-md, 8px));
+  border: 1px solid var(--uir-popover-border, var(--floating-border, var(--floating-border-default, var(--border))));
+  background: var(--uir-popover-bg, var(--floating-surface, var(--popover)));
+  box-shadow: var(--uir-popover-shadow, var(--uir-floating-elevation));
+}
+:where(.uir-popover:not(.uir-picker, .uir-panel)) { backdrop-filter: blur(40px); }
+:where(.uir-panel) {
+  border-radius: var(--uir-popover-radius, 10px);
+  border-color: var(--uir-popover-border, var(--panel-border-default, var(--border)));
+  background: var(--uir-popover-bg, var(--panel-surface, var(--popover)));
+  box-shadow: var(--uir-popover-shadow, var(--uir-panel-elevation));
+}
+:where(.uir-menu, .uir-picker) {
+  z-index: 70;
+  border-radius: var(--uir-menu-radius, 12px);
+  border: 1px solid var(--uir-menu-border, var(--floating-border, var(--menu-border-default, var(--border))));
+  background: var(--uir-menu-bg, var(--popover, var(--background)));
+  color: var(--uir-menu-fg, var(--popover-foreground, inherit));
+  box-shadow: var(--uir-menu-shadow, var(--uir-menu-elevation));
+}
+:where(.uir-menu) {
+  width: var(--uir-menu-width, 18rem);
+  padding: 6px;
 }
 
 :where(.uir-menu-item) {
@@ -95,45 +134,38 @@
   border: 0;
   background: transparent;
   color: inherit;
-  border-radius: var(--uir-menu-item-radius, var(--radius-sm, 0.25rem));
-  padding: 0.375rem 0.5rem 0.375rem 2rem;
-  font-size: 0.875rem;
-  line-height: 1.25rem;
+  border-radius: var(--uir-menu-item-radius, var(--radius-md, 8px));
+  padding: 5px 10px;
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 400;
   cursor: pointer;
   user-select: none;
   outline: none;
   transition: background-color 100ms ease, color 100ms ease;
 }
 
-:where(.uir-menu-item:hover),
-:where(.uir-menu-item:focus-visible) {
-  background: var(--uir-menu-item-hover-bg, var(--accent, rgba(255, 255, 255, 0.08)));
-  color: var(--uir-menu-item-hover-fg, var(--accent-foreground, inherit));
+:where(.uir-menu-item[role="menuitemradio"]) { padding-left: 32px; }
+:where(.uir-menu-item:enabled:hover, .uir-menu-item:focus-visible) {
+  background: var(--uir-menu-item-hover-bg, var(--uir-menu-highlight));
+  color: var(--uir-menu-item-hover-fg, inherit);
 }
-
 :where(.uir-menu-check) {
   position: absolute;
-  left: 0.5rem;
-  top: 0.5625rem;
-  width: 0.875rem;
-  height: 0.875rem;
+  left: 10px;
+  top: 5px;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  height: 16px;
 }
-
-:where(.uir-menu-body) {
-  min-width: 0;
-  padding: 0.125rem 0;
-}
-
+:where(.uir-menu-body) { min-width: 0; }
 :where(.uir-menu-title) {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 0.375rem;
-  font-weight: 500;
+  gap: 8px;
 }
+:where(.uir-menu-item svg) { width: 15px; height: 15px; flex: none; }
 
 :where(.uir-menu-desc) {
   margin-top: 0.125rem;
@@ -153,11 +185,11 @@
   position: fixed;
   right: 16px;
   bottom: 16px;
-  z-index: 9998;
+  z-index: 100;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-width: 340px;
+  max-width: min(340px, calc(100vw - 32px));
 }
 
 :where(.uir-toast) {
@@ -166,7 +198,7 @@
   border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
   background: var(--popover, var(--background, #1c1c1e));
   color: var(--popover-foreground, var(--foreground, #f4f4f5));
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--uir-toast-shadow, var(--uir-menu-elevation));
   font-size: 0.8rem;
 }
 
@@ -229,28 +261,30 @@
 :where(.uir-dialog-backdrop) {
   position: fixed;
   inset: 0;
-  z-index: 10000;
+  z-index: 50;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.45);
+  background: rgb(0 0 0 / 55%);
 }
 
 :where(.uir-dialog) {
   width: min(24rem, calc(100vw - 32px));
-  padding: 1rem;
-  border-radius: var(--uir-dialog-radius, var(--radius-lg, 0.625rem));
-  border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
-  background: var(--popover, var(--background, #1c1c1e));
-  color: var(--popover-foreground, var(--foreground, #f4f4f5));
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.4);
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  padding: 1.5rem;
+  border-radius: var(--uir-dialog-radius, var(--radius, 10px));
+  border: 1px solid var(--floating-border, var(--floating-border-default, var(--border)));
+  background: var(--dialog-surface, var(--background));
+  color: var(--foreground);
+  box-shadow: var(--uir-dialog-shadow, var(--uir-dialog-elevation));
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 1rem;
 }
 
-:where(.uir-dialog-title) { font-size: 0.95rem; font-weight: 600; }
-:where(.uir-dialog-body) { font-size: 0.82rem; color: var(--muted-foreground, rgba(161, 161, 170, 0.9)); line-height: 1.45; }
+:where(.uir-dialog-title) { font-size: 1.125rem; font-weight: 600; }
+:where(.uir-dialog-body) { font-size: 0.875rem; color: var(--muted-foreground, rgba(161, 161, 170, 0.9)); line-height: 1.45; }
 :where(.uir-dialog-actions) { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.25rem; }
 :where(.uir-btn-primary) { background: var(--primary, #3b82f6); color: var(--primary-foreground, #fff); }
 :where(.uir-btn-danger) { background: var(--destructive, #ef4444); color: var(--destructive-foreground, #fff); }
@@ -258,14 +292,27 @@
 :where(.uir-input),
 :where(.uir-select) {
   width: 100%;
-  height: 2rem;
-  padding: 0 0.5rem;
-  border-radius: var(--radius-sm, 0.375rem);
-  border: 1px solid var(--border, rgba(255, 255, 255, 0.16));
-  background: var(--background, #141416);
-  color: var(--foreground, #f4f4f5);
-  font-size: 0.82rem;
+  height: 2.25rem;
+  padding: 0 0.75rem;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--input, var(--border));
+  background: transparent;
+  color: var(--foreground);
+  font-size: 0.875rem;
   box-sizing: border-box;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+}
+:where(.uir-select) { padding-inline: 10px; cursor: pointer; }
+:where(.uir-select option) { background: var(--popover); color: var(--popover-foreground); }
+:where(.uir-dialog-actions .uir-btn) { height: 2.25rem; padding: 0 1rem; font-size: 0.875rem; }
+:where(.uir-input, .uir-select, .uir-toggle, .uir-toast-action):where(:focus-visible) {
+  outline: none;
+  border-color: var(--ring);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 50%, transparent);
+}
+:where(.uir-btn, .uir-menu-item, .uir-toggle, .uir-input, .uir-select, .uir-toast-action):where(:disabled) {
+  opacity: .5;
+  cursor: not-allowed;
 }
 
 :where(.uir-settings-row) {
@@ -284,13 +331,49 @@
   width: 2.25rem;
   height: 1.25rem;
   border-radius: 9999px;
-  border: 1px solid var(--border, rgba(255, 255, 255, 0.2));
-  background: var(--muted, rgba(255, 255, 255, 0.12));
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--muted-foreground) 30%, transparent);
   cursor: pointer;
-  position: relative;
   transition: background-color 140ms ease;
 }
-:where(.uir-toggle[aria-checked="true"]) {
-  background: var(--primary, #3b82f6);
-  border-color: transparent;
+:where(.uir-toggle[aria-checked="true"]) { background: var(--foreground); }
+:where(.uir-toggle)::after {
+  content: "";
+  width: .875rem;
+  height: .875rem;
+  border-radius: 50%;
+  background: var(--background);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 10%), 0 1px 2px -1px rgb(0 0 0 / 10%);
+  transition: transform 140ms ease;
 }
+:where(.uir-toggle[aria-checked="true"])::after { transform: translateX(1rem); }
+@media (prefers-reduced-motion: reduce) {
+  :where(.uir-toggle, .uir-btn, .uir-menu-item), :where(.uir-toggle)::after { transition: none; }
+}
+
+:where(.uir-context) { width: max-content; min-width: min(176px, calc(100vw - 8px)); }
+:where(.uir-menu-separator) { height: 1px; margin: 6px -6px; background: var(--border); }
+:where(.uir-danger) { color: var(--destructive); }
+:where(.uir-usage-chip, .uir-usage-list) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uir-usage-gap, 6px);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+:where(.uir-usage-list) { gap: var(--uir-usage-list-gap, 12px); }
+:where(.uir-usage-track) {
+  display: block;
+  width: var(--uir-usage-width, 56px);
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, currentColor 18%, transparent);
+  overflow: hidden;
+  flex: none;
+}
+:where(.uir-usage-fill) { display: block; height: 100%; border-radius: inherit; background: currentColor; }
+:where(.uir-usage-track.warn, .uir-usage-value.warn) { color: var(--status-warning, #d97706); }
+:where(.uir-usage-track.bad, .uir-usage-value.bad) { color: var(--destructive, #dc2626); }

@@ -1,8 +1,8 @@
-// UI Runtime v1.2.2 — shared Orca adapters, named UI slots, native-look primitives, layered styles & utilities
+// UI Runtime v1.4.0 — shared Orca adapters, named UI slots, native-look primitives, layered styles & utilities
 (() => {
   if (!window.UIModuleLoader?.register) return
 
-  const RUNTIME_VERSION = '1.2.2'
+  const RUNTIME_VERSION = '1.4.0'
   const LAYER_ORDER = { runtime: 0, theme: 20, feature: 50, override: 80 }
 
   const ICONS = {
@@ -260,6 +260,30 @@
           return out
         }
 
+        if (slotName === 'statusBar') {
+          const bar = document.querySelector('[data-orca-status-bar]')
+          if (!bar) return cacheAndReturn([])
+          const anchor = [...bar.querySelectorAll('[data-usage-trigger]')]
+            .find(el => !el.closest('[data-uir-slot-id]'))
+          const container = anchor?.parentElement || bar
+          return cacheAndReturn([{
+            scope: bar,
+            ctx: { bar, anchor },
+            mount(host, entry) {
+              const peers = [...container.children].filter(el => el !== host && el.dataset.uirSlot === 'statusBar')
+              const prev = peers.filter(el => Number(el.dataset.uirPriority) < entry.priority ||
+                (Number(el.dataset.uirPriority) === entry.priority && el.dataset.uirSlotId.localeCompare(entry.id) < 0)).at(-1)
+              host.dataset.uirPriority = String(entry.priority)
+              const after = prev || anchor
+              if (after) {
+                if (after.nextElementSibling !== host) after.after(host)
+              } else if (peers.length && host.nextElementSibling !== peers[0]) {
+                container.insertBefore(host, peers[0])
+              } else if (host.parentElement !== container) container.appendChild(host)
+            },
+          }])
+        }
+
         if (slotName === 'composer.left' || slotName === 'composer.right') {
           return cacheAndReturn(getComposers(frameCache).map((comp) => ({
             scope: comp.root,
@@ -441,7 +465,10 @@
               }
               continue
             }
-            if (existing) continue
+            if (existing) {
+              if (entry.slot === 'statusBar') target.mount(existing, entry)
+              continue
+            }
             let node = null
             try { node = entry.render(target.ctx) } catch (e) { console.error(`[UIRuntime] slot render failed (${entry.id}):`, e); continue }
             if (!node) continue
@@ -456,7 +483,20 @@
         }
       }
 
-      function scheduleDomTick() {
+      // Coalesce matching listeners, not mutation records or detached subtrees.
+      const pendingDom = new Set()
+      function scheduleDomTick(records) {
+        for (const listener of domListeners) {
+          if (pendingDom.has(listener)) continue
+          const { selector, ignore } = listener
+          if (!records || (!selector && !ignore) || records.some(record => {
+            const target = record.target.nodeType === 1 ? record.target : record.target.parentElement
+            if (ignore && target?.closest(ignore)) return false
+            if (!selector || target?.closest(selector)) return true
+            const relevant = node => node.nodeType === 1 && (node.matches(selector) || node.querySelector(selector))
+            return [...record.addedNodes, ...record.removedNodes].some(relevant)
+          })) pendingDom.add(listener)
+        }
         if (!mounted || rafScheduled) return
         rafScheduled = true
         const run = () => {
@@ -467,8 +507,11 @@
           const frameCache = createFrameCache()
           syncSlots(frameCache)
           notifyChatChangeIfNeeded(frameCache)
-          for (const fn of domListeners) {
-            try { fn() } catch (e) { console.error('[UIRuntime] dom listener error:', e) }
+          const batch = [...pendingDom]
+          pendingDom.clear()
+          for (const listener of batch) {
+            if (!domListeners.has(listener)) continue
+            try { listener.fn() } catch (e) { console.error('[UIRuntime] dom listener error:', e) }
           }
         }
         if (typeof requestAnimationFrame === 'function') rafId = requestAnimationFrame(run)
@@ -492,49 +535,102 @@
         rafTimerId = null
         rafScheduled = false
         observer.disconnect()
+        pendingDom.clear()
         domListeners.clear()
         chatListeners.clear()
       })
 
-      function closePopover() {
+      function closePopover(restore = false) {
         if (!openPopover) return
-        const { menu, trigger, onClose } = openPopover
+        const { menu, trigger, onClose, context } = openPopover
         openPopover = null
         menu.remove()
-        trigger.setAttribute('aria-expanded', 'false')
+        if (!context) trigger.setAttribute('aria-expanded', 'false')
         onClose?.()
+        if (restore && trigger?.isConnected) {
+          if (context && trigger.tabIndex < 0 && !trigger.hasAttribute('tabindex')) trigger.tabIndex = -1
+          trigger.focus?.({ preventScroll: true })
+        }
       }
 
       const onPointerDown = (ev) => {
         if (!openPopover) return
-        if (openPopover.menu.contains(ev.target) || openPopover.trigger.contains(ev.target)) return
+        const { menu, trigger, context } = openPopover
+        if (menu.contains(ev.target)) return
+        if ((!context || trigger?.tagName === 'BUTTON') && trigger?.contains(ev.target)) return
         closePopover()
       }
       const onKeyDown = (ev) => {
         if (!openPopover) return
-        if (ev.key === 'Escape') {
-          const trig = openPopover.trigger
-          closePopover()
-          trig.focus?.()
-        } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp' || ev.key === 'Home' || ev.key === 'End') {
-          const items = [...openPopover.menu.querySelectorAll('.uir-menu-item')]
+        const { context, menu } = openPopover
+        if (ev.key === 'Escape' || (context && ev.key === 'Tab')) {
+          if (context) { ev.preventDefault(); ev.stopPropagation() }
+          closePopover(true)
+        } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(ev.key)) {
+          if (context && !menu.contains(ev.target)) return
+          if (context) ev.stopPropagation()
+          const items = [...menu.querySelectorAll(context ? '[role="menuitem"]' : '.uir-menu-item')].filter(item => !item.disabled)
           if (items.length === 0) return
           ev.preventDefault()
           const cur = items.indexOf(document.activeElement)
           let next = 0
           if (ev.key === 'ArrowDown') next = (cur + 1) % items.length
-          else if (ev.key === 'ArrowUp') next = (cur - 1 + items.length) % items.length
+          else if (ev.key === 'ArrowUp') next = cur < 0 ? items.length - 1 : (cur - 1 + items.length) % items.length
           else if (ev.key === 'End') next = items.length - 1
           items[next].focus?.()
         }
       }
+      const onBlur = () => { if (openPopover?.context) closePopover() }
+      window.addEventListener?.('blur', onBlur)
+      cleanupFns.push(() => window.removeEventListener?.('blur', onBlur))
+      const onResize = () => openPopover?.reposition()
+      window.addEventListener?.('resize', onResize)
       document.addEventListener('pointerdown', onPointerDown, true)
       document.addEventListener('keydown', onKeyDown, true)
       cleanupFns.push(() => {
         closePopover()
+        window.removeEventListener?.('resize', onResize)
         document.removeEventListener('pointerdown', onPointerDown, true)
         document.removeEventListener('keydown', onKeyDown, true)
       })
+
+      function openContextMenu({ x, y, groups, menu = document.createElement('div'),
+        trigger = document.activeElement, separatorClass = 'uir-menu-separator', onClose }) {
+        closePopover()
+        menu.classList.add('uir-menu', 'uir-context')
+        menu.setAttribute('role', 'menu')
+        for (const group of groups) {
+          if (!group.length) continue
+          if (menu.childElementCount) {
+            const sep = document.createElement('div')
+            sep.className = separatorClass
+            sep.setAttribute('role', 'separator')
+            menu.appendChild(sep)
+          }
+          for (const item of group) {
+            if (item.nodeType === 1) { menu.appendChild(item); continue }
+            const button = document.createElement('button')
+            button.type = 'button'
+            button.className = 'uir-menu-item' + (item.danger ? ' uir-danger' : '')
+            button.setAttribute('role', 'menuitem')
+            button.textContent = item.label
+            button.disabled = Boolean(item.disabled)
+            button.addEventListener('click', () => { close(true); item.onSelect?.() })
+            menu.appendChild(button)
+          }
+        }
+        if (!menu.childElementCount) return null
+        const close = restore => { if (openPopover?.menu === menu) closePopover(restore) }
+        const reposition = () => {
+          menu.style.left = Math.max(4, Math.min(x, window.innerWidth - menu.offsetWidth - 4)) + 'px'
+          menu.style.top = Math.max(4, Math.min(y, window.innerHeight - menu.offsetHeight - 4)) + 'px'
+        }
+        document.body.appendChild(menu)
+        openPopover = { menu, trigger, context: true, onClose, reposition }
+        reposition()
+        menu.querySelector('button:not(:disabled)')?.focus()
+        return { el: menu, close, reposition }
+      }
 
       function openPopoverMenu({ trigger, ariaLabel = 'Menu', items = [], note = '', side = 'top', align = 'start', onClose }) {
         if (openPopover?.trigger === trigger) { closePopover(); return }
@@ -573,25 +669,61 @@
         }
 
         document.body.appendChild(menu)
+        const reposition = () => positionPopover(menu, trigger, { side, align })
+        reposition()
+        trigger.setAttribute('aria-haspopup', 'menu')
+        trigger.setAttribute('aria-expanded', 'true')
+        openPopover = { menu, trigger, onClose, reposition }
+      }
+
+      function positionPopover(el, trigger, { side = 'top', align = 'start', sideOffset = 6 } = {}) {
         const tr = trigger.getBoundingClientRect()
-        const mr = menu.getBoundingClientRect()
+        const mr = el.getBoundingClientRect()
         const vw = window.innerWidth || 1280
         const vh = window.innerHeight || 720
         const rawLeft = align === 'end' ? (tr.right - mr.width) : tr.left
         const left = Math.max(8, Math.min(rawLeft, vw - mr.width - 8))
-        let top
-        if (side === 'bottom') {
-          const fitsBottom = tr.bottom + 6 + mr.height <= vh - 8
-          top = fitsBottom ? tr.bottom + 6 : Math.max(8, tr.top - mr.height - 6)
-        } else {
-          const fitsTop = tr.top - 6 - mr.height >= 8
-          top = fitsTop ? tr.top - mr.height - 6 : Math.min(vh - mr.height - 8, tr.bottom + 6)
+        const above = tr.top - sideOffset - 8
+        const below = vh - tr.bottom - sideOffset - 8
+        const useTop = side === 'bottom'
+          ? below < mr.height && above > below
+          : above >= mr.height || above > below
+        const rawTop = useTop ? tr.top - mr.height - sideOffset : tr.bottom + sideOffset
+        const top = Math.max(8, Math.min(rawTop, vh - mr.height - 8))
+        el.style.left = `${left}px`
+        el.style.top = `${top}px`
+      }
+
+      function openPopoverPanel({ trigger, ariaLabel = 'Popover', content = null, className = '', variant = 'floating', side = 'top', align = 'start', sideOffset = 8, onClose } = {}) {
+        if (!trigger) return null
+        if (openPopover?.trigger === trigger) { closePopover(); return null }
+        closePopover()
+        const panel = document.createElement('div')
+        const surface = variant === 'picker' ? 'uir-picker' : variant === 'panel' ? 'uir-panel' : ''
+        panel.className = ['uir-popover', surface, className].filter(Boolean).join(' ')
+        panel.setAttribute('role', 'dialog')
+        panel.setAttribute('aria-label', ariaLabel)
+        if (typeof content === 'function') {
+          content(panel)
+        } else if (content && typeof content === 'object' && 'nodeType' in content) {
+          panel.appendChild(content)
+        } else if (typeof content === 'string') {
+          panel.textContent = content
         }
-        menu.style.left = `${left}px`
-        menu.style.top = `${top}px`
-        trigger.setAttribute('aria-haspopup', 'menu')
+        document.body.appendChild(panel)
+        const reposition = () => {
+          if (openPopover?.menu === panel) positionPopover(panel, trigger, { side, align, sideOffset })
+        }
+        positionPopover(panel, trigger, { side, align, sideOffset })
+        trigger.setAttribute('aria-haspopup', 'dialog')
         trigger.setAttribute('aria-expanded', 'true')
-        openPopover = { menu, trigger, onClose }
+        openPopover = { menu: panel, trigger, onClose, reposition }
+        return {
+          el: panel,
+          reposition,
+          isOpen: () => openPopover?.menu === panel,
+          close: () => { if (openPopover?.menu === panel) closePopover() },
+        }
       }
 
       function createPopoverMenu(opts) {
@@ -809,6 +941,7 @@
       // --- Modal Dialog Primitives (confirm / prompt) ---
       function openDialog({ title = '', body = '', confirmLabel = 'OK', cancelLabel = 'Cancel', danger = false, input = null }) {
         return new Promise((resolve) => {
+          closePopover()
           const prevFocus = document.activeElement
           const backdrop = document.createElement('div')
           backdrop.className = 'uir-dialog-backdrop'
@@ -911,9 +1044,9 @@
           }
           return row
         },
-        createSelect({ options = [], value = '', ariaLabel = '', onChange }) {
+        createSelect({ className = '', options = [], value = '', ariaLabel = '', onChange }) {
           const sel = document.createElement('select')
-          sel.className = 'uir-select'
+          sel.className = ['uir-select', className].filter(Boolean).join(' ')
           if (ariaLabel) sel.setAttribute('aria-label', ariaLabel)
           for (const opt of options) {
             const o = document.createElement('option')
@@ -942,11 +1075,58 @@
         },
       }
 
+      function formatResetCountdown(iso) {
+        if (!iso) return ''
+        const ms = Date.parse(iso) - Date.now()
+        if (!Number.isFinite(ms) || ms <= 0) return ''
+        const totalMin = Math.max(1, Math.round(ms / 60000))
+        const days = Math.floor(totalMin / 1440)
+        const hours = Math.floor((totalMin % 1440) / 60)
+        const mins = totalMin % 60
+        if (days > 0) return hours > 0 ? `${days}d${hours}h` : `${days}d`
+        if (hours > 0) return mins > 0 ? `${hours}h${mins}m` : `${hours}h`
+        return `${mins}m`
+      }
+
+      function usageMeter({ percent, className = '', fillClass = '', tone = '' }) {
+        const track = document.createElement('span')
+        track.className = ('uir-usage-track ' + className).trim()
+        track.setAttribute('aria-hidden', 'true')
+        const fill = document.createElement('i')
+        fill.className = ('uir-usage-fill ' + fillClass).trim()
+        if (tone) fill.dataset.tone = tone
+        fill.style.width = Math.min(100, Math.max(0, Number(percent) || 0)) + '%'
+        track.appendChild(fill)
+        return track
+      }
+
+      function usageChip({ label, percent, usedPercent = percent, resetAt, countdown = formatResetCountdown(resetAt),
+        warning = 80, critical = 95, classes = {} }) {
+        const value = Math.min(100, Math.max(0, Number(percent) || 0))
+        const level = usedPercent >= critical ? 'bad' : usedPercent >= warning ? 'warn' : ''
+        const span = (part, text, extra = '') => {
+          const el = document.createElement('span')
+          el.className = ['uir-usage-' + part, classes[part], extra].filter(Boolean).join(' ')
+          if (text != null) el.textContent = text
+          return el
+        }
+        const row = span('chip')
+        row.appendChild(span('label', label))
+        row.appendChild(usageMeter({ percent: value, className: [classes.track, level].filter(Boolean).join(' ') }))
+        row.appendChild(span('value', value + '%', level))
+        if (countdown) row.appendChild(span('time', countdown))
+        return row
+      }
+
       const api = {
         version: RUNTIME_VERSION,
-        onDomChange(fn) {
-          domListeners.add(fn)
-          return () => domListeners.delete(fn)
+        onDomChange(fn, { selector, ignore } = {}) {
+          // Validate at registration so a bad selector cannot break other plugins.
+          if (selector) document.querySelector(selector)
+          if (ignore) document.querySelector(ignore)
+          const listener = { fn, selector, ignore }
+          domListeners.add(listener)
+          return () => { domListeners.delete(listener); pendingDom.delete(listener) }
         },
         orca: {
           getActiveChat,
@@ -983,6 +1163,7 @@
           composerRight: (opts) => registerSlot('composer.right', opts),
           composerOverlay: (opts) => registerSlot('composer.overlay', opts),
           messageActions: (opts) => registerSlot('message.actions', opts),
+          statusBar: (opts) => registerSlot('statusBar', opts),
           sidebarTop: (opts) => registerSlot('sidebar.top', opts),
           sidebarList: (opts) => registerSlot('sidebar.list', opts),
           settingsPluginPage: (pluginId, opts) => registerSlot('settings.pluginPage', {
@@ -1012,7 +1193,12 @@
             if (onClick) btn.addEventListener('click', onClick)
             return btn
           },
+          usageChip,
+          usageMeter,
+          formatResetCountdown,
+          openContextMenu,
           openPopoverMenu,
+          openPopoverPanel,
           createPopoverMenu,
           closePopover,
           toast: showToast,

@@ -11,6 +11,7 @@ const RUNTIME_SRC = fs.readFileSync(path.join(__dirname, '..', 'assets', 'runtim
 function createMiniDom({ deferRaf = false } = {}) {
   class El {
     constructor(tag) {
+      this.nodeType = 1
       this.tagName = tag.toUpperCase()
       this.children = []
       this.parentElement = null
@@ -43,6 +44,12 @@ function createMiniDom({ deferRaf = false } = {}) {
       while (cur) { if (cur === doc.documentElement) return true; cur = cur.parentElement }
       return false
     }
+    get childElementCount() { return this.children.length }
+    get nextElementSibling() {
+      const siblings = this.parentElement?.children
+      return siblings?.[siblings.indexOf(this) + 1] || null
+    }
+    after(node) { this.insertAdjacentElement('afterend', node) }
     get firstElementChild() { return this.children[0] || null }
     get textContent() { return this._text + this.children.map((c) => c.textContent).join('') }
     set textContent(v) { this._text = String(v); this.children = [] }
@@ -237,7 +244,7 @@ function createMiniDom({ deferRaf = false } = {}) {
     sandbox,
     unmount: () => registered.unmount(),
     store,
-    triggerMutation: () => observerCb?.(),
+    triggerMutation: records => observerCb?.(records),
     observerOptions,
     pendingRafs,
     cancelledRafIds,
@@ -481,5 +488,142 @@ test('orca.findReactProps walks ancestor fibers and ui.toast supports actions ar
   assert.equal(btns.length, 2)
   btns[1].dispatch('click')
   assert.deepEqual(hits, ['dismiss'])
+  unmount()
+})
+
+test('ui.openPopoverPanel opens dialog, toggles closed, supports reposition, and closes on close()', () => {
+  const { doc, runtime, unmount } = createMiniDom()
+  const trigger = doc.createElement('button')
+  trigger.getBoundingClientRect = () => ({ left: 100, right: 180, top: 680, bottom: 700, width: 80, height: 20 })
+  doc.body.appendChild(trigger)
+
+  let closed = 0
+  const handle = runtime.ui.openPopoverPanel({
+    trigger,
+    ariaLabel: 'Usage Detail',
+    className: 'custom-usage',
+    side: 'top',
+    content(panel) {
+      panel.getBoundingClientRect = () => ({ left: 0, right: 280, top: 0, bottom: 160, width: 280, height: 160 })
+      const p = doc.createElement('div')
+      p.textContent = '5h 42%'
+      panel.appendChild(p)
+    },
+    onClose() { closed++ },
+  })
+  assert.ok(handle)
+  assert.equal(handle.isOpen(), true)
+  assert.equal(trigger.getAttribute('aria-haspopup'), 'dialog')
+  assert.equal(trigger.getAttribute('aria-expanded'), 'true')
+  assert.ok(handle.el.classList.contains('uir-popover'))
+  assert.ok(handle.el.classList.contains('custom-usage'))
+  assert.equal(handle.el.textContent, '5h 42%')
+
+  handle.reposition()
+  assert.equal(handle.el.style.left, '100px')
+
+  const toggled = runtime.ui.openPopoverPanel({ trigger, content: 'again' })
+  assert.equal(toggled, null)
+  assert.equal(handle.isOpen(), false)
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false')
+  assert.equal(closed, 1)
+
+  const h2 = runtime.ui.openPopoverPanel({ trigger, content: 'second' })
+  assert.equal(h2.isOpen(), true)
+  h2.close()
+  assert.equal(h2.isOpen(), false)
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false')
+  unmount()
+})
+
+test('picker and panel share placement but keep separate styles and text content', () => {
+  const { doc, runtime, unmount } = createMiniDom()
+  const trigger = doc.createElement('button')
+  trigger.getBoundingClientRect = () => ({ left: -20, top: 2, bottom: 25, right: 20 })
+  for (const variant of ['picker', 'panel']) {
+    const handle = runtime.ui.openPopoverPanel({ trigger, variant, content: '<b>text</b>' })
+    assert.ok(handle.el.classList.contains('uir-' + variant))
+    assert.equal(handle.el.textContent, '<b>text</b>')
+    assert.equal(handle.el.style.left, '8px')
+    assert.equal(handle.el.style.top, '33px')
+    handle.close()
+  }
+  const select = runtime.ui.settings.createSelect({ className: 'cue-ps-select cue-ps-select-sm' })
+  assert.ok(select.classList.contains('uir-select'))
+  assert.ok(select.classList.contains('cue-ps-select-sm'))
+  unmount()
+})
+
+test('statusBar orders slots after native usage and remounts on replacement', () => {
+  const { runtime, doc, unmount } = createMiniDom()
+  const bar = doc.createElement('div')
+  bar.setAttribute('data-orca-status-bar', '')
+  doc.body.appendChild(bar)
+  const native = doc.createElement('button')
+  native.setAttribute('data-usage-trigger', '')
+  const add = (id, priority) => runtime.slots.statusBar({ id, priority, render: () => doc.createElement('span') })
+  const off = add('second', 20)
+  add('first', 10)
+  bar.appendChild(native)
+  runtime.slots.refresh()
+  runtime.slots.refresh()
+  assert.deepEqual(bar.children.map(n => n.dataset.uirSlotId), [undefined, 'first', 'second'])
+  const next = doc.createElement('div')
+  next.setAttribute('data-orca-status-bar', '')
+  bar.remove()
+  doc.body.appendChild(next)
+  runtime.slots.refresh()
+  off()
+  assert.equal(next.childElementCount, 1)
+  assert.equal(next.firstElementChild.dataset.uirSlotId, 'first')
+  unmount()
+  assert.equal(next.childElementCount, 0)
+})
+
+test('DOM selection skips own edits and detects insertion of a matching subtree', () => {
+  const { runtime, doc, triggerMutation, unmount } = createMiniDom()
+  const bar = doc.createElement('div')
+  bar.className = 'bar'
+  const child = doc.createElement('span')
+  child.className = 'own'
+  bar.appendChild(child)
+  let count = 0
+  const off = runtime.onDomChange(() => count++, { selector: '.bar', ignore: '.own' })
+  const edit = (target, ...addedNodes) => triggerMutation([{ target, addedNodes, removedNodes: [] }])
+  edit(child)
+  edit(doc.body)
+  assert.equal(count, 0)
+  edit(doc.body, bar)
+  edit(bar)
+  assert.equal(count, 2)
+  off()
+  edit(bar)
+  assert.equal(count, 2)
+  unmount()
+})
+
+test('usage chips bound percentages and allow theme classes and explicit countdowns', () => {
+  const { runtime, unmount } = createMiniDom()
+  const chip = runtime.ui.usageChip({ label: '5h', percent: 125, countdown: '1h', classes: { track: 'cue-ut' } })
+  assert.equal(chip.querySelector('.cue-ut').firstElementChild.style.width, '100%')
+  assert.ok(chip.querySelector('.cue-ut').classList.contains('bad'))
+  assert.equal(chip.textContent, '5h100%1h')
+  assert.equal(runtime.ui.formatResetCountdown('invalid'), '')
+  unmount()
+})
+
+test('context menu skips empty groups and stale handles cannot close a new menu', () => {
+  const { runtime, doc, unmount } = createMiniDom()
+  let ran = false
+  const open = () => runtime.ui.openContextMenu({ x: 1, y: 1,
+    groups: [[], [{ label: 'one' }], [], [{ label: 'two', danger: true, onSelect() { ran = true } }], []] })
+  const first = open()
+  const next = open()
+  first.close()
+  assert.equal(next.el.isConnected, true)
+  assert.equal(next.el.querySelectorAll('[role="separator"]').length, 1)
+  next.el.querySelector('.uir-danger').dispatch('click')
+  assert.equal(ran, true)
+  assert.equal(next.el.isConnected, false)
   unmount()
 })
