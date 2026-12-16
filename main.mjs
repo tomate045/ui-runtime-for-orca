@@ -7,8 +7,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ASSETS_SRC = path.join(__dirname, 'assets')
 // Orca installs workers under plugins/<registered key>/<content hash>/.
 // Git installs can use the repository owner instead of the manifest publisher.
-function registeredKey(root) {
-  const { id, publisher } = JSON.parse(fs.readFileSync(path.join(root, 'orca-plugin.json'), 'utf8'))
+function readManifest(root) {
+  return JSON.parse(fs.readFileSync(path.join(root, 'orca-plugin.json'), 'utf8'))
+}
+function registeredKey(root, manifest = readManifest(root)) {
+  const { id, publisher } = manifest
   const parent = path.dirname(root)
   const key = path.basename(parent)
   if (path.basename(path.dirname(parent)) === 'plugins' &&
@@ -16,9 +19,10 @@ function registeredKey(root) {
       key.endsWith('.' + id) && key.length > id.length + 1) return key
   return publisher + '.' + id
 }
-const PLUGIN_KEY = registeredKey(path.dirname(fileURLToPath(import.meta.url)))
+const MANIFEST = readManifest(__dirname)
+const PLUGIN_KEY = registeredKey(__dirname, MANIFEST)
 const MODULE_ID = 'ui-runtime'
-const VERSION = '1.5.0'
+const VERSION = String(MANIFEST.version || '0.0.0')
 
 function findOrcaDir() {
   const candidates = [
@@ -33,9 +37,14 @@ function findOrcaDir() {
 
 function writeAtomic(filePath, data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true })
-  const tmp = filePath + '.tmp-' + process.pid
-  fs.writeFileSync(tmp, data)
-  fs.renameSync(tmp, filePath)
+  const tmp = filePath + '.tmp-' + process.pid + '-' + crypto.randomBytes(4).toString('hex')
+  try {
+    fs.writeFileSync(tmp, data)
+    fs.renameSync(tmp, filePath)
+  } catch (err) {
+    try { fs.unlinkSync(tmp) } catch {}
+    throw err
+  }
 }
 
 export function publishModule(orcaDir) {
@@ -66,17 +75,32 @@ export function publishModule(orcaDir) {
   return meta
 }
 
+let activeDisposables = []
+
+function trackDisposable(d) {
+  if (!d) return
+  if (typeof d === 'function') activeDisposables.push(() => d())
+  else if (typeof d.dispose === 'function') activeDisposables.push(() => d.dispose())
+}
+
+export function deactivate() {
+  for (const fn of activeDisposables.splice(0)) {
+    try { fn() } catch {}
+  }
+}
+
 export default async function activate(orca) {
-  orca?.events?.on?.('workspace.changed', () => {})
+  deactivate()
+  trackDisposable(orca?.events?.on?.('workspace.changed', () => {}))
   const runPublish = () => {
     const orcaDir = findOrcaDir()
     return orcaDir ? publishModule(orcaDir) : null
   }
   if (orca?.commands?.register) {
-    orca.commands.register('republish', () => {
+    trackDisposable(orca.commands.register('republish', () => {
       const meta = runPublish()
       return meta ? `UI Runtime: 再配置しました (${meta.rev})` : 'UI Runtime: インストール先が見つかりません'
-    })
+    }))
   }
   runPublish()
 }

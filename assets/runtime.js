@@ -24,7 +24,14 @@
 
   const escapeAttr = (v) => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
     ? CSS.escape(String(v))
-    : String(v).replace(/["\\]/g, '\\$&')
+    : String(v).replace(/["\\]/g, (ch) => '\\' + ch)
+
+  const escapeHtml = (v) => String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
 
   function fiberPropsOf(el) {
     if (!el || typeof el !== 'object') return null
@@ -71,6 +78,7 @@
       const mountedSlotHosts = new Map()
       const injectedStyles = new Map()
       const toastsByKey = new Map()
+      const activeToasts = new Set()
       const openDialogs = new Set()
       const settingsCache = new Map()
       const settingsWatchers = new Map()
@@ -123,9 +131,9 @@
         for (let depth = 0; depth < 6 && container && container !== root; depth++) {
           if (container.querySelectorAll('button').length >= 2) {
             for (const row of container.querySelectorAll('div')) {
+              if (row.contains(textarea) || row.querySelectorAll('button').length < 2) continue
               const disp = typeof window.getComputedStyle === 'function' ? window.getComputedStyle(row).display : 'flex'
-              if (disp !== 'flex' && disp !== 'inline-flex') continue
-              if (row.querySelectorAll('button').length >= 2 && !row.contains(textarea)) return row
+              if (disp === 'flex' || disp === 'inline-flex') return row
             }
           }
           container = container.parentElement
@@ -147,20 +155,38 @@
 
       function extractChatMeta(root) {
         if (!root) return null
-        const props = fiberPropsOf(root) || {}
+        const composerScope = root.querySelector?.('[data-native-chat-composer-scope]') || null
+        const promptEditor = root.querySelector?.('[data-native-chat-prompt-editor]') || null
+        const hasSessionProps = (p) => Boolean(p && (p.sessionId || p.session?.sessionId || p.session?.id || p.paneKey))
+        const hasModelProps = (p) => Boolean(p && (p.model || p.selectedModel || p.agent || p.activeAgent || p.provider))
+        const sessionProps =
+          findReactProps(root, hasSessionProps) ||
+          (composerScope && findReactProps(composerScope, hasSessionProps)) ||
+          (promptEditor && findReactProps(promptEditor, hasSessionProps)) ||
+          fiberPropsOf(root) || {}
+        const modelProps = hasModelProps(sessionProps)
+          ? sessionProps
+          : (findReactProps(root, hasModelProps) ||
+             (composerScope && findReactProps(composerScope, hasModelProps)) ||
+             (promptEditor && findReactProps(promptEditor, hasModelProps)) ||
+             {})
+        const sessionObj = sessionProps.session && typeof sessionProps.session === 'object' ? sessionProps.session : {}
+        const scopeId = composerScope?.dataset?.nativeChatComposerScope || null
         const ds = root.dataset || {}
         const toolbar = findComposerToolbar(root)
-        const sessionId = ds.nativeChatSessionId || ds.sessionId || props.sessionId || null
-        const agent = ds.nativeChatAgent || ds.agent || props.agent || props.provider || null
-        const provider = ds.nativeChatProvider || ds.provider || props.provider || agent || null
-        const model = ds.nativeChatModel || ds.model || props.model || null
-        const worktreeId = ds.worktreeId || props.worktreeId || null
+        const sessionId = ds.nativeChatSessionId || ds.sessionId || sessionProps.sessionId || sessionObj.sessionId || sessionObj.id || scopeId || null
+        const paneKey = ds.nativeChatPaneKey || ds.paneKey || sessionProps.paneKey || null
+        const agent = ds.nativeChatAgent || ds.agent || modelProps.agent || modelProps.activeAgent || sessionObj.agent || modelProps.provider || null
+        const provider = ds.nativeChatProvider || ds.provider || modelProps.provider || sessionObj.provider || agent || null
+        const model = ds.nativeChatModel || ds.model || modelProps.model || modelProps.selectedModel || sessionObj.model || null
+        const worktreeId = ds.worktreeId || sessionProps.worktreeId || modelProps.worktreeId || sessionObj.worktreeId || null
         const isWorking = root.getAttribute('data-native-chat-working') === 'true'
         return {
           rootEl: root,
           root,
           toolbar,
           sessionId,
+          paneKey,
           agent,
           provider,
           model,
@@ -223,7 +249,7 @@
         if (chatListeners.size === 0) return
         const snap = getActiveChat(frameCache)
         const sig = snap
-          ? [snap.sessionId || '', snap.agent || '', snap.provider || '', snap.model || '', snap.isWorking ? '1' : '0', snap.worktreeId || '', snap.hasNativePermission ? '1' : '0'].join('|')
+          ? [snap.sessionId || '', snap.paneKey || '', snap.agent || '', snap.provider || '', snap.model || '', snap.isWorking ? '1' : '0', snap.worktreeId || '', snap.hasNativePermission ? '1' : '0'].join('|')
           : 'none'
         if (sig === lastChatSig) return
         const prev = lastChatSnapshot
@@ -498,7 +524,7 @@
           })) pendingDom.add(listener)
         }
         if (!mounted || rafScheduled) return
-        if (records && !pendingDom.size && !slotEntries.size && !chatListeners.size) return
+        if (records && !pendingDom.size && !slotEntries.size && !chatListeners.size && !settingsWatchers.size && !refreshListeners.size) return
         rafScheduled = true
         const run = () => {
           rafScheduled = false
@@ -508,6 +534,7 @@
           const frameCache = createFrameCache()
           syncSlots(frameCache)
           notifyChatChangeIfNeeded(frameCache)
+          syncSettingsPoller()
           const batch = [...pendingDom]
           pendingDom.clear()
           for (const listener of batch) {
@@ -658,8 +685,8 @@
           btn.innerHTML =
             `<span class="uir-menu-check">${item.checked ? ICONS.Check : ''}</span>` +
             `<div class="uir-menu-body">` +
-            `<span class="uir-menu-title${item.warning ? ' uir-warning text-status-warning' : ''}">${item.icon ? ICONS[item.icon] || item.icon : ''}<span>${item.label}</span></span>` +
-            (item.description ? `<div class="uir-menu-desc">${item.description}</div>` : '') +
+            `<span class="uir-menu-title${item.warning ? ' uir-warning text-status-warning' : ''}">${item.icon ? ICONS[item.icon] || item.icon : ''}<span>${escapeHtml(item.label)}</span></span>` +
+            (item.description ? `<div class="uir-menu-desc">${escapeHtml(item.description)}</div>` : '') +
             `</div>`
           btn.addEventListener('click', (ev) => {
             ev.stopPropagation()
@@ -784,7 +811,12 @@
           stack.className = cls + 's'
           document.body.appendChild(stack)
         }
+        let rec = null
         const removeEl = (el) => {
+          if (rec) {
+            clearTimeout(rec.timer)
+            activeToasts.delete(rec)
+          }
           if (key && toastsByKey.get(key)?.el === el) toastsByKey.delete(key)
           const done = () => { if (!stack.firstElementChild) stack.remove() }
           if (exitVariable) dismiss(el, done, exitVariable)
@@ -795,6 +827,7 @@
         if (key && toastsByKey.has(key)) {
           const prev = toastsByKey.get(key)
           clearTimeout(prev.timer)
+          activeToasts.delete(prev)
           el = document.createElement("div")
           prev.el.remove()
           stack.appendChild(el)
@@ -853,10 +886,22 @@
         }
 
         let timer = null
+        rec = { el, stack, timer: null, key }
         if (autoCloseMs > 0) timer = setTimeout(() => removeEl(el), autoCloseMs)
-        if (key) toastsByKey.set(key, { el, timer })
+        rec.timer = timer
+        activeToasts.add(rec)
+        if (key) toastsByKey.set(key, rec)
         return { close: () => { clearTimeout(timer); removeEl(el) } }
       }
+      cleanupFns.push(() => {
+        for (const rec of [...activeToasts]) {
+          clearTimeout(rec.timer)
+          try { rec.el.remove() } catch {}
+          try { if (!rec.stack.firstElementChild) rec.stack.remove() } catch {}
+        }
+        activeToasts.clear()
+        toastsByKey.clear()
+      })
 
       function injectStyle(id, cssText, { layer = 'feature' } = {}) {
         removeStyle(id)
@@ -887,6 +932,7 @@
         if (typeof fn !== 'function') return null
         try {
           const res = await fn({ pluginKey })
+          if (!mounted) return null
           const val = (res && typeof res === 'object') ? (res.values ?? res.settings ?? res) : res
           const json = JSON.stringify(val ?? null)
           const prev = settingsCache.get(pluginKey)
@@ -897,7 +943,7 @@
           }
           return val
         } catch {
-          return settingsCache.get(pluginKey)?.value ?? null
+          return mounted ? (settingsCache.get(pluginKey)?.value ?? null) : null
         }
       }
 
@@ -907,21 +953,46 @@
         for (const fn of refreshListeners) { try { fn() } catch {} }
       }
       let settingsTimer = null
-      function ensureSettingsPoller() {
-        if (settingsTimer) return
+      function stopSettingsPoller() {
+        if (settingsTimer !== null) {
+          clearInterval(settingsTimer)
+          settingsTimer = null
+        }
+      }
+      function syncSettingsPoller() {
+        const active = mounted &&
+          (settingsWatchers.size > 0 || refreshListeners.size > 0) &&
+          document.visibilityState !== 'hidden' &&
+          Boolean(document.querySelector?.('.settings-view-shell'))
+        if (!active) {
+          stopSettingsPoller()
+          return
+        }
+        if (settingsTimer !== null) return
         settingsTimer = setInterval(() => {
-          if ((!settingsWatchers.size && !refreshListeners.size) || document.visibilityState === 'hidden') return
-          if (document.querySelector('.settings-view-shell')) refreshSettings()
+          if ((!settingsWatchers.size && !refreshListeners.size) || document.visibilityState === 'hidden' || !document.querySelector?.('.settings-view-shell')) {
+            stopSettingsPoller()
+            return
+          }
+          refreshSettings()
         }, 1200)
       }
-      const onFocusRefreshSettings = refreshSettings
-      const onVisible = () => { if (document.visibilityState === 'visible') refreshSettings() }
+      const onFocusRefreshSettings = () => {
+        syncSettingsPoller()
+        refreshSettings()
+      }
+      const onVisible = () => {
+        syncSettingsPoller()
+        if (document.visibilityState === 'visible') refreshSettings()
+      }
       document.addEventListener?.('visibilitychange', onVisible)
       cleanupFns.push(() => { document.removeEventListener?.('visibilitychange', onVisible); refreshListeners.clear() })
       window.addEventListener?.('focus', onFocusRefreshSettings)
       cleanupFns.push(() => {
-        if (settingsTimer) clearInterval(settingsTimer)
+        stopSettingsPoller()
         window.removeEventListener?.('focus', onFocusRefreshSettings)
+        settingsWatchers.clear()
+        settingsCache.clear()
       })
 
       function registerSlot(slotName, opts) {
@@ -999,7 +1070,7 @@
 
           const dialog = document.createElement('div')
           dialog.className = 'uir-dialog'
-          dialog.setAttribute('role', 'dialog')
+          dialog.setAttribute('role', danger && !input ? 'alertdialog' : 'dialog')
           dialog.setAttribute('aria-modal', 'true')
           if (title) dialog.setAttribute('aria-label', title)
 
@@ -1057,7 +1128,7 @@
           }
           const onKey = (ev) => {
             if (ev.key === 'Escape') { ev.preventDefault(); finish(input ? null : false) }
-            else if (ev.key === 'Enter' && inputEl && document.activeElement === inputEl) { ev.preventDefault(); finish(inputEl.value) }
+            else if (ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229 && inputEl && document.activeElement === inputEl) { ev.preventDefault(); finish(inputEl.value) }
           }
           openDialogs.add(abort)
           document.addEventListener('keydown', onKey, true)
@@ -1066,7 +1137,7 @@
           okBtn.addEventListener('click', () => finish(input ? inputEl.value : true))
 
           if (inputEl) { inputEl.focus?.(); inputEl.select?.() }
-          else okBtn.focus?.()
+          else (danger ? cancelBtn : okBtn).focus?.()
         })
       }
       cleanupFns.push(() => {
@@ -1314,18 +1385,22 @@
           get: fetchPluginSettings,
           onRefresh(fn) {
             refreshListeners.add(fn)
-            ensureSettingsPoller()
-            return () => refreshListeners.delete(fn)
+            syncSettingsPoller()
+            return () => {
+              refreshListeners.delete(fn)
+              syncSettingsPoller()
+            }
           },
           watch(pluginKey, fn) {
             let set = settingsWatchers.get(pluginKey)
             if (!set) { set = new Set(); settingsWatchers.set(pluginKey, set) }
             set.add(fn)
-            ensureSettingsPoller()
+            syncSettingsPoller()
             void fetchPluginSettings(pluginKey)
             return () => {
               set.delete(fn)
               if (set.size === 0) settingsWatchers.delete(pluginKey)
+              syncSettingsPoller()
             }
           },
         },
@@ -1340,12 +1415,10 @@
         },
         storage(prefix) {
           const p = `uml:${prefix}:`
-          const legacyP = `oul:${prefix}:`
           return {
             get(k, fallback = null) {
               try {
-                let v = localStorage.getItem(p + k)
-                if (v === null) v = localStorage.getItem(legacyP + k)
+                const v = localStorage.getItem(p + k)
                 return v === null ? fallback : JSON.parse(v)
               } catch { return fallback }
             },
@@ -1353,7 +1426,7 @@
               try { localStorage.setItem(p + k, JSON.stringify(v)) } catch {}
             },
             remove(k) {
-              try { localStorage.removeItem(p + k); localStorage.removeItem(legacyP + k) } catch {}
+              try { localStorage.removeItem(p + k) } catch {}
             },
           }
         },

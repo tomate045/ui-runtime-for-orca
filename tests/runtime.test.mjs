@@ -157,6 +157,7 @@ function createMiniDom({ deferRaf = false } = {}) {
       walk(this)
       return res
     }
+    focus() { doc.activeElement = this }
     querySelector(sel) { return this.querySelectorAll(sel)[0] || null }
   }
 
@@ -346,7 +347,7 @@ test('ui.toast deduplicates by key and supports action button, storage migrates 
   assert.equal(clicked, true)
   t1.close()
 
-  store.set('oul:demo:flag', JSON.stringify(42))
+  store.set('uml:demo:flag', JSON.stringify(42))
   const st = runtime.storage('demo')
   assert.equal(st.get('flag'), 42)
   st.set('flag', 99)
@@ -633,4 +634,221 @@ test('context menu skips empty groups and stale handles cannot close a new menu'
   assert.equal(ran, true)
   assert.equal(next.el.isConnected, false)
   unmount()
+})
+
+test('settings poller only runs while settings view is mounted and composer lookup skips non-toolbar rows', () => {
+  const { doc, runtime, sandbox, triggerMutation, unmount } = createMiniDom()
+  let activeIntervals = 0
+  let nextId = 1
+  const origSetInterval = sandbox.setInterval
+  const origClearInterval = sandbox.clearInterval
+  sandbox.setInterval = () => { activeIntervals++; return nextId++ }
+  sandbox.clearInterval = () => { activeIntervals = Math.max(0, activeIntervals - 1) }
+
+  const off = runtime.settings.onRefresh(() => {})
+  assert.equal(activeIntervals, 0)
+
+  const shell = doc.createElement('div')
+  shell.classList.add('settings-view-shell')
+  doc.body.appendChild(shell)
+  triggerMutation([{ target: doc.body, addedNodes: [shell], removedNodes: [] }])
+  assert.equal(activeIntervals, 1)
+
+  shell.remove()
+  triggerMutation([{ target: doc.body, addedNodes: [], removedNodes: [shell] }])
+  assert.equal(activeIntervals, 0)
+  off()
+
+  sandbox.setInterval = origSetInterval
+  sandbox.clearInterval = origClearInterval
+
+  const root = doc.createElement('div')
+  root.setAttribute('data-native-chat-root', 'true')
+  const card = doc.createElement('div')
+  card.classList.add('native-chat-composer-card')
+  const taWrap = doc.createElement('div')
+  taWrap.appendChild(doc.createElement('textarea'))
+  const singleBtnRow = doc.createElement('div')
+  singleBtnRow.appendChild(doc.createElement('button'))
+  const toolbar = doc.createElement('div')
+  toolbar.appendChild(doc.createElement('button'))
+  toolbar.appendChild(doc.createElement('button'))
+  card.appendChild(taWrap)
+  card.appendChild(singleBtnRow)
+  card.appendChild(toolbar)
+  root.appendChild(card)
+  doc.body.appendChild(root)
+
+  const styledNodes = []
+  sandbox.window.getComputedStyle = (node) => {
+    styledNodes.push(node)
+    return { display: 'flex' }
+  }
+  const composers = runtime.orca.getComposers()
+  assert.equal(composers.length, 1)
+  assert.equal(composers[0].toolbar, toolbar)
+  assert.deepEqual(styledNodes, [toolbar])
+  unmount()
+})
+
+test('dialog protects IME Enter and focuses cancel on dangerous confirm', async () => {
+  const { doc, runtime, unmount } = createMiniDom()
+
+  const promptPromise = runtime.ui.prompt({ title: 'Rename', defaultValue: '日本語' })
+  const input = doc.querySelector('.uir-input')
+  assert.equal(doc.activeElement, input)
+  doc.dispatch('keydown', { key: 'Enter', isComposing: true })
+  assert.equal(doc.querySelector('.uir-dialog') !== null, true)
+  doc.dispatch('keydown', { key: 'Enter', isComposing: false, keyCode: 229 })
+  assert.equal(doc.querySelector('.uir-dialog') !== null, true)
+  doc.dispatch('keydown', { key: 'Enter', isComposing: false, keyCode: 13 })
+  assert.equal(await promptPromise, '日本語')
+
+  const dangerPromise = runtime.ui.confirm({ title: 'Delete?', danger: true })
+  const dangerDialog = doc.querySelector('.uir-dialog')
+  assert.equal(dangerDialog.getAttribute('role'), 'alertdialog')
+  assert.equal(doc.activeElement, doc.querySelector('.uir-dialog-cancel'))
+  doc.dispatch('keydown', { key: 'Escape' })
+  assert.equal(await dangerPromise, false)
+
+  const normalPromise = runtime.ui.confirm({ title: 'Proceed?' })
+  assert.equal(doc.querySelector('.uir-dialog').getAttribute('role'), 'dialog')
+  assert.equal(doc.activeElement, doc.querySelector('.uir-dialog-confirm'))
+  doc.dispatch('keydown', { key: 'Escape' })
+  assert.equal(await normalPromise, false)
+
+  unmount()
+})
+
+test('extractChatMeta resolves ancestor React Fiber props and composer scope, and onChatChange tracks paneKey', () => {
+  const { doc, runtime, triggerMutation, unmount } = createMiniDom()
+  const root = doc.createElement('div')
+  root.setAttribute('data-native-chat-root', 'true')
+  const scope = doc.createElement('div')
+  scope.dataset.nativeChatComposerScope = 'scope-fallback'
+  root.appendChild(scope)
+  doc.body.appendChild(root)
+
+  const parentFiber = {
+    memoizedProps: {
+      session: { sessionId: 'sess-fiber-1', model: 'gpt-5', worktreeId: 'wt-1' },
+      paneKey: 'pane-a',
+      activeAgent: 'codex',
+      provider: 'openai',
+    },
+    return: null,
+  }
+  root.__reactFiber$test = { memoizedProps: {}, return: parentFiber }
+
+  const changes = []
+  runtime.orca.onChatChange((snap) => changes.push(snap), { immediate: true })
+  assert.equal(changes.length, 1)
+  assert.equal(changes[0].sessionId, 'sess-fiber-1')
+  assert.equal(changes[0].paneKey, 'pane-a')
+  assert.equal(changes[0].agent, 'codex')
+  assert.equal(changes[0].provider, 'openai')
+  assert.equal(changes[0].model, 'gpt-5')
+  assert.equal(changes[0].worktreeId, 'wt-1')
+
+  parentFiber.memoizedProps = {
+    ...parentFiber.memoizedProps,
+    paneKey: 'pane-b',
+  }
+  triggerMutation([{ target: root, addedNodes: [], removedNodes: [] }])
+  assert.equal(changes.length, 2)
+  assert.equal(changes[1].paneKey, 'pane-b')
+
+  unmount()
+})
+
+test('unmount clears active toasts/timers and suppresses in-flight settings watcher callbacks', async () => {
+  const { doc, runtime, sandbox, unmount } = createMiniDom()
+  const clearedTimers = []
+  let nextTimerId = 100
+  sandbox.setTimeout = () => nextTimerId++
+  sandbox.clearTimeout = (id) => clearedTimers.push(id)
+
+  runtime.ui.toast({ key: 't1', title: 'Hello', autoCloseMs: 5000 })
+  assert.ok(doc.querySelector('.uir-toasts'))
+  assert.ok(doc.querySelector('.uir-toast'))
+
+  let resolveFirst
+  let resolveSecond
+  let callCount = 0
+  sandbox.window.api = {
+    plugins: {
+      getSettings: () => new Promise((resolve) => {
+        callCount++
+        if (callCount === 1) resolveFirst = resolve
+        else resolveSecond = resolve
+      }),
+    },
+  }
+  const watcherCalls = []
+  runtime.settings.watch('test.plugin', (v) => watcherCalls.push(v))
+  resolveFirst({ values: { a: 1 } })
+  await Promise.resolve()
+
+  const secondPromise = runtime.settings.get('test.plugin')
+  unmount()
+
+  assert.equal(doc.querySelector('.uir-toasts'), null)
+  assert.ok(clearedTimers.length >= 1)
+
+  resolveSecond({ values: { a: 2 } })
+  const res = await secondPromise
+  assert.equal(res, null)
+  assert.equal(watcherCalls.length, 0)
+})
+
+test('openPopoverMenu escapes HTML in label and description', () => {
+  const { doc, runtime, unmount } = createMiniDom()
+  const trigger = doc.createElement('button')
+  doc.body.appendChild(trigger)
+  runtime.ui.openPopoverMenu({
+    trigger,
+    items: [
+      { label: '<img src=x onerror=alert(1)> & "test"', description: '<b>desc</b>' },
+    ],
+  })
+  const btn = doc.querySelector('.uir-menu-item')
+  assert.ok(btn)
+  assert.ok(btn.textContent.includes('&lt;img src=x onerror=alert(1)&gt; &amp; &quot;test&quot;'))
+  assert.ok(btn.textContent.includes('&lt;b&gt;desc&lt;/b&gt;'))
+  assert.ok(!btn.textContent.includes('<img'))
+  unmount()
+})
+
+test('UI Runtime main.mjs activate/deactivate tracks and disposes listeners and commands', async () => {
+  const os = await import('node:os')
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uir-main-test-'))
+  fs.mkdirSync(path.join(tmpDir, 'resources'), { recursive: true })
+  const prevAppDir = process.env.ORCA_APP_DIR
+  process.env.ORCA_APP_DIR = tmpDir
+  try {
+    const mod = await import('../main.mjs')
+    let eventDisposed = 0
+    let cmdDisposed = 0
+    const mockOrca = {
+      events: {
+        on: () => ({ dispose() { eventDisposed++ } }),
+      },
+      commands: {
+        register: () => ({ dispose() { cmdDisposed++ } }),
+      },
+    }
+    await mod.default(mockOrca)
+    assert.equal(eventDisposed, 0)
+    assert.equal(cmdDisposed, 0)
+    await mod.default(mockOrca)
+    assert.equal(eventDisposed, 1)
+    assert.equal(cmdDisposed, 1)
+    mod.deactivate()
+    assert.equal(eventDisposed, 2)
+    assert.equal(cmdDisposed, 2)
+  } finally {
+    if (prevAppDir === undefined) delete process.env.ORCA_APP_DIR
+    else process.env.ORCA_APP_DIR = prevAppDir
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
 })
