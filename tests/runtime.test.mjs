@@ -852,3 +852,92 @@ test('UI Runtime main.mjs activate/deactivate tracks and disposes listeners and 
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 })
+
+test('regression: onChatChange does not emit a spurious callback when chat state is unchanged, and re-registering a slot unmounts the previous host', () => {
+  const { doc, runtime, triggerMutation, unmount } = createMiniDom()
+  const root = doc.createElement('div')
+  root.setAttribute('data-native-chat-root', 'true')
+  root.setAttribute('data-native-chat-session-id', 's-dup')
+  root.setAttribute('data-native-chat-pane-key', 'pane-1')
+  root.setAttribute('data-native-chat-working', 'false')
+  const card = doc.createElement('div')
+  card.classList.add('native-chat-composer-card')
+  const taWrap = doc.createElement('div')
+  taWrap.appendChild(doc.createElement('textarea'))
+  const toolbar = doc.createElement('div')
+  toolbar.appendChild(doc.createElement('button'))
+  toolbar.appendChild(doc.createElement('button'))
+  card.appendChild(taWrap)
+  card.appendChild(toolbar)
+  root.appendChild(card)
+  doc.body.appendChild(root)
+
+  const seen = []
+  runtime.orca.onChatChange((snap) => seen.push(snap))
+  triggerMutation([{ target: root, addedNodes: [], removedNodes: [] }])
+  assert.equal(seen.length, 0, 'unchanged paneKey must not trigger spurious initial callback')
+
+  root.setAttribute('data-native-chat-pane-key', 'pane-2')
+  triggerMutation([{ target: root, addedNodes: [], removedNodes: [] }])
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0].paneKey, 'pane-2')
+
+  let oldUnmounted = 0
+  let newRendered = 0
+  runtime.slots.composerLeft({
+    id: 're-reg',
+    render: () => { const el = doc.createElement('span'); el.textContent = 'old'; return el },
+    unmount: () => { oldUnmounted++ },
+  })
+  runtime.slots.refresh()
+  assert.equal(root.querySelector('[data-uir-slot-id="re-reg"]').textContent, 'old')
+
+  runtime.slots.composerLeft({
+    id: 're-reg',
+    render: () => { newRendered++; const el = doc.createElement('span'); el.textContent = 'new'; return el },
+  })
+  runtime.slots.refresh()
+  assert.equal(oldUnmounted, 1)
+  assert.equal(newRendered, 1)
+  assert.equal(root.querySelectorAll('[data-uir-slot-id="re-reg"]').length, 1)
+  assert.equal(root.querySelector('[data-uir-slot-id="re-reg"]').textContent, 'new')
+  unmount()
+})
+
+test('regression: out-of-order fetchPluginSettings responses never roll back cache or watchers', async () => {
+  const { runtime, sandbox, unmount } = createMiniDom()
+  const resolvers = []
+  sandbox.window.api = {
+    plugins: {
+      getSettings: () => new Promise((resolve) => { resolvers.push(resolve) }),
+    },
+  }
+
+  const watcherEvents = []
+  runtime.settings.watch('demo.plugin', (next, prev) => watcherEvents.push({ next, prev }))
+  // First request was started by watch(); start a second request before the first resolves.
+  const p1 = runtime.settings.get('demo.plugin')
+  const p2 = runtime.settings.get('demo.plugin')
+  assert.equal(resolvers.length, 3)
+
+  // Resolve newest (#3) first with 'newest', then older (#2) with 'stale', then (#1) with 'oldest'
+  resolvers[2]({ values: { mode: 'newest' } })
+  assert.deepEqual(await p2, { mode: 'newest' })
+
+  resolvers[1]({ values: { mode: 'stale' } })
+  assert.deepEqual(await p1, { mode: 'newest' })
+
+  resolvers[0]({ values: { mode: 'oldest' } })
+  await Promise.resolve()
+  await Promise.resolve()
+
+  assert.equal(watcherEvents.length, 0, 'older out-of-order responses must not fire watcher rollbacks')
+
+  // A subsequent real change (#4) must diff against 'newest', not 'oldest'
+  const p4 = runtime.settings.get('demo.plugin')
+  resolvers[3]({ values: { mode: 'updated' } })
+  assert.deepEqual(await p4, { mode: 'updated' })
+  assert.deepEqual(watcherEvents, [{ next: { mode: 'updated' }, prev: { mode: 'newest' } }])
+
+  unmount()
+})

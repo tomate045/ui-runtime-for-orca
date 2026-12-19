@@ -32,7 +32,7 @@ orca plugin install https://github.com/tomate045/ui-runtime-for-orca
   "loaderApi": 1,
   "layer": "feature",
   "priority": 50,
-  "requires": { "ui-runtime": "^1.5.0" },
+  "requires": { "ui-runtime": "^1.8.0" },
   "scripts": ["app.js"],
   "styles": ["app.css"],
   "rev": "<sha256-16hex>"
@@ -104,3 +104,7 @@ node --test tests/runtime.test.mjs
 - `ui.readUsageDisplay(trigger)` は純正の表示設定を used / remaining で返します。カスタム書式の置換は行いません。
 - `settings.onRefresh(fn)` は設定画面表示中・再フォーカス時・再表示時に呼び出されます。戻り値で購読を解除します。
 - `ui.toast` のアクションは Promise の完了を待ち、失敗時には再操作できます。終了アニメーションは `ui.exitAnimation` と `ui.dismiss` で共有できます。
+
+### 開発手順
+
+画面用コードは src/ の機能別ファイルで管理します。node scripts/build.mjs で assets/runtime.js を生成してください。チャットのモデル、権限、会話識別、入力欄の取得は orca.chat に集約しています。chat-host.mjs の変更時は親フォルダで node tools/sync-publisher.mjs を実行し、単独配布用のテストにも同じコードを反映してください。

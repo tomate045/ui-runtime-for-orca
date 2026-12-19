@@ -15,7 +15,7 @@ test('publishModule uses the Orca installation key for Git and local installs', 
     const key = owner + '.' + manifest.id
     const root = path.join(tmp, 'plugins', key, 'a'.repeat(64))
     fs.mkdirSync(root, { recursive: true })
-    for (const entry of ['main.mjs', 'orca-plugin.json', 'assets']) {
+    for (const entry of ['main.mjs', 'ui-module-publisher.mjs', 'orca-plugin.json', 'assets']) {
       fs.cpSync(path.join(source, entry), path.join(root, entry), { recursive: true })
     }
     const worker = await import(pathToFileURL(path.join(root, 'main.mjs')).href)
