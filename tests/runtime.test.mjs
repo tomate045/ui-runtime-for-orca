@@ -904,6 +904,19 @@ test('regression: onChatChange does not emit a spurious callback when chat state
   unmount()
 })
 
+test('first successful settings read after an outage notifies existing watchers once', async () => {
+  const { runtime, sandbox, unmount } = createMiniDom()
+  const events = []
+  sandbox.window.api = { plugins: { getSettings: async () => { throw Error('offline') } } }
+  runtime.settings.watch('demo', v => events.push(v))
+  assert.equal(await runtime.settings.get('demo'), null)
+  sandbox.window.api.plugins.getSettings = async () => ({ values: { replacePiIcon: false } })
+  await runtime.settings.get('demo')
+  await runtime.settings.get('demo')
+  assert.deepEqual(events, [{ replacePiIcon: false }])
+  unmount()
+})
+
 test('regression: out-of-order fetchPluginSettings responses never roll back cache or watchers', async () => {
   const { runtime, sandbox, unmount } = createMiniDom()
   const resolvers = []

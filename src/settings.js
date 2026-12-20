@@ -22,9 +22,13 @@ function removeStyle(id) {
 }
 cleanupFns.push(() => { for (const id of [...injectedStyles.keys()]) removeStyle(id) })
 
+const missingSettings = new Set()
 async function fetchPluginSettings(pluginKey) {
   const fn = window.api?.plugins?.getSettings
-  if (typeof fn !== 'function') return null
+  if (typeof fn !== 'function') {
+    if (mounted && !settingsCache.has(pluginKey)) missingSettings.add(pluginKey)
+    return null
+  }
   const seq = (settingsReqSeq.get(pluginKey) || 0) + 1
   settingsReqSeq.set(pluginKey, seq)
   try {
@@ -39,12 +43,14 @@ async function fetchPluginSettings(pluginKey) {
     const json = JSON.stringify(val ?? null)
     const prev = settingsCache.get(pluginKey)
     settingsCache.set(pluginKey, { value: val, json })
-    if (prev && prev.json !== json) {
+    const recovered = missingSettings.delete(pluginKey)
+    if (recovered || (prev && prev.json !== json)) {
       const set = settingsWatchers.get(pluginKey)
-      if (set) for (const cb of set) { try { cb(val, prev.value) } catch {} }
+      if (set) for (const cb of set) { try { cb(val, prev?.value ?? null) } catch {} }
     }
     return val
   } catch {
+    if (mounted && !settingsCache.has(pluginKey)) missingSettings.add(pluginKey)
     return mounted ? (settingsCache.get(pluginKey)?.value ?? null) : null
   }
 }
@@ -113,6 +119,7 @@ cleanupFns.push(() => {
   window.removeEventListener?.('focus', onFocusRefreshSettings)
   settingsWatchers.clear()
   settingsCache.clear()
+  missingSettings.clear()
   settingsReqSeq.clear()
   settingsAppliedSeq.clear()
 })

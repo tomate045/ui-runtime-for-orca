@@ -1,4 +1,5 @@
 import { readManifest, registeredKey, publishAssets, findOrcaDir } from './ui-module-publisher.mjs'
+import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -6,19 +7,13 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ASSETS_SRC = path.join(__dirname, 'assets')
 const MANIFEST = readManifest(__dirname)
 const PLUGIN_KEY = registeredKey(__dirname, MANIFEST)
-const MODULE_ID = 'ui-runtime'
 const VERSION = String(MANIFEST.version || '0.0.0')
 
 export function publishModule(orcaDir) {
   return publishAssets(orcaDir, ASSETS_SRC, {
-    id: MODULE_ID,
+    ...JSON.parse(fs.readFileSync(path.join(ASSETS_SRC, 'ui-module.json'), 'utf8')),
     pluginKey: PLUGIN_KEY,
     version: VERSION,
-    layer: 'runtime',
-    priority: 0,
-    requires: {},
-    scripts: ['runtime.js'],
-    styles: ['runtime.css'],
   })
 }
 
@@ -39,15 +34,19 @@ export function deactivate() {
 export default async function activate(orca) {
   deactivate()
   trackDisposable(orca?.events?.on?.('workspace.changed', () => {}))
-  const runPublish = () => {
-    const orcaDir = findOrcaDir()
-    return orcaDir ? publishModule(orcaDir) : null
+  const runPublish = async () => {
+    let meta, error
+    try {
+      const orcaDir = findOrcaDir()
+      if (!orcaDir) throw new Error('インストール先が見つかりません')
+      meta = publishModule(orcaDir)
+    } catch (err) {
+      error = String(err)
+      orca.log?.('UI Runtime: ' + error)
+    }
+    return meta ? `UI Runtime: 再配置しました (${meta.rev})` : 'UI Runtime: ' + error
   }
   if (orca?.commands?.register) {
-    trackDisposable(orca.commands.register('republish', () => {
-      const meta = runPublish()
-      return meta ? `UI Runtime: 再配置しました (${meta.rev})` : 'UI Runtime: インストール先が見つかりません'
-    }))
+    trackDisposable(orca.commands.register('republish', runPublish))
   }
-  runPublish()
 }

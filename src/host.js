@@ -216,5 +216,13 @@ function createHostAdapters(getStore) {
       v.length === 1 && /\.get\(/.test(s) && /\.set\(/.test(s) && !/\.getNamingSnapshot/.test(s))
     return { getSavedName, getStatusFeed }
   }
-  return { loadHistory, loadNewChat: newChatAdapter(), loadTabNaming, buildSessionOps, parseRowHost, workspaceKindOf }
+  // App-*.js のタブ操作の入口（Ctrl+W・タブの × と同じ）。{ type: 'close', target: { kind: 'tab', worktreeId, tabId } } で
+  // 実行中チャットやピン留めの確認ダイアログを含めて純正どおりに閉じる。
+  const isTabCommand = (v, s) => v.length === 1 && /\.type===[`'"]close[`'"]/.test(s) &&
+    /[`'"]previous-recent[`'"]/.test(s) && /\bskipEmptyCheck\b/.test(s)
+  async function loadTabCommands() {
+    const mods = await importPreloadedBy(preloadedUrls(), /\/App-[\w$-]+\.js$/, true)
+    return { dispatch: pickUnique(mods, isTabCommand) }
+  }
+  return { loadHistory, loadNewChat: newChatAdapter(), loadTabNaming, loadTabCommands, buildSessionOps, parseRowHost, workspaceKindOf }
 }

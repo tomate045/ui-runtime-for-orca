@@ -1,0 +1,12 @@
+{
+  "id": "ui-runtime",
+  "layer": "runtime",
+  "priority": 0,
+  "requires": {},
+  "scripts": [
+    "runtime.js"
+  ],
+  "styles": [
+    "runtime.css"
+  ]
+}

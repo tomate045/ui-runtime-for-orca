@@ -285,7 +285,15 @@
         v.length === 1 && /\.get\(/.test(s) && /\.set\(/.test(s) && !/\.getNamingSnapshot/.test(s))
       return { getSavedName, getStatusFeed }
     }
-    return { loadHistory, loadNewChat: newChatAdapter(), loadTabNaming, buildSessionOps, parseRowHost, workspaceKindOf }
+    // App-*.js のタブ操作の入口（Ctrl+W・タブの × と同じ）。{ type: 'close', target: { kind: 'tab', worktreeId, tabId } } で
+    // 実行中チャットやピン留めの確認ダイアログを含めて純正どおりに閉じる。
+    const isTabCommand = (v, s) => v.length === 1 && /\.type===[`'"]close[`'"]/.test(s) &&
+      /[`'"]previous-recent[`'"]/.test(s) && /\bskipEmptyCheck\b/.test(s)
+    async function loadTabCommands() {
+      const mods = await importPreloadedBy(preloadedUrls(), /\/App-[\w$-]+\.js$/, true)
+      return { dispatch: pickUnique(mods, isTabCommand) }
+    }
+    return { loadHistory, loadNewChat: newChatAdapter(), loadTabNaming, loadTabCommands, buildSessionOps, parseRowHost, workspaceKindOf }
   }
 
   function createChatHost({ findReactProps: findProps, getStore }, window, document) {
@@ -1343,9 +1351,13 @@
       }
       cleanupFns.push(() => { for (const id of [...injectedStyles.keys()]) removeStyle(id) })
 
+      const missingSettings = new Set()
       async function fetchPluginSettings(pluginKey) {
         const fn = window.api?.plugins?.getSettings
-        if (typeof fn !== 'function') return null
+        if (typeof fn !== 'function') {
+          if (mounted && !settingsCache.has(pluginKey)) missingSettings.add(pluginKey)
+          return null
+        }
         const seq = (settingsReqSeq.get(pluginKey) || 0) + 1
         settingsReqSeq.set(pluginKey, seq)
         try {
@@ -1360,12 +1372,14 @@
           const json = JSON.stringify(val ?? null)
           const prev = settingsCache.get(pluginKey)
           settingsCache.set(pluginKey, { value: val, json })
-          if (prev && prev.json !== json) {
+          const recovered = missingSettings.delete(pluginKey)
+          if (recovered || (prev && prev.json !== json)) {
             const set = settingsWatchers.get(pluginKey)
-            if (set) for (const cb of set) { try { cb(val, prev.value) } catch {} }
+            if (set) for (const cb of set) { try { cb(val, prev?.value ?? null) } catch {} }
           }
           return val
         } catch {
+          if (mounted && !settingsCache.has(pluginKey)) missingSettings.add(pluginKey)
           return mounted ? (settingsCache.get(pluginKey)?.value ?? null) : null
         }
       }
@@ -1434,6 +1448,7 @@
         window.removeEventListener?.('focus', onFocusRefreshSettings)
         settingsWatchers.clear()
         settingsCache.clear()
+        missingSettings.clear()
         settingsReqSeq.clear()
         settingsAppliedSeq.clear()
       })
