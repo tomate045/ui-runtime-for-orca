@@ -109,7 +109,6 @@
       if (!adapter || ['currentRevision', 'matchRevision', 'hasCapability', 'callRpc'].some((k) => typeof adapter[k] !== 'function')) {
         return { deleteSession: null, renameSession: null }
       }
-      const resolveTarget = typeof adapter.resolveTarget === 'function' ? adapter.resolveTarget : resolveRuntimeTarget
       const resolveRemoteOptions = async (target, session, capability) => {
         if (target.kind !== 'environment') return undefined
         const environmentId = target.environmentId
@@ -122,7 +121,7 @@
       return {
         deleteSession: async (session) => {
           if (!session?.id || !session?.hostId) throw new Error('host-unavailable')
-          const target = resolveTarget(session.hostId)
+          const target = resolveRuntimeTarget(session.hostId)
           if (!target) throw new Error('host-unavailable')
           const options = await resolveRemoteOptions(target, session, 'agentSession.delete.v1')
           return adapter.callRpc(target, 'agentSession.delete', { sessionId: session.id }, options)
@@ -131,7 +130,7 @@
           const trimmed = typeof name === 'string' ? name.trim() : ''
           if (!trimmed) throw new Error('empty-name')
           if (!session?.id || !session?.hostId) throw new Error('host-unavailable')
-          const target = resolveTarget(session.hostId)
+          const target = resolveRuntimeTarget(session.hostId)
           if (!target) throw new Error('host-unavailable')
           const options = await resolveRemoteOptions(target, session, null)
           return adapter.callRpc(target, 'agentSession.rename', { sessionId: session.id, name: trimmed }, options)
@@ -209,8 +208,9 @@
           /\.pairingRevision\b/, /\.holders\b/, /queueMicrotask\(/)
         const availabilityModel = fnWith(activationExports, /\.get\(/, /\?\.model\b/)
         const availListeners = [...new Set(activationExports)].filter((v) => typeof v === 'function' && v.length === 1 && /\.add\(/.test(fnSource(v)) && /\.delete\(/.test(fnSource(v)))
-        const onAvailabilityChange = fnWith(activationExports, (v) => v.length === 1, /\.add\(/, /\.delete\(/)
-          || (availListeners.length ? (cb) => { const unsubs = availListeners.map((fn) => fn(cb)); return () => { for (const u of unsubs) if (typeof u === 'function') u() } } : null)
+        const onAvailabilityChange = availListeners.length
+          ? (cb) => { const unsubs = availListeners.map((fn) => fn(cb)); return () => { for (const u of unsubs) if (typeof u === 'function') u() } }
+          : null
         const nativeAvailability = programStatus && availabilityTarget && watchAvailability && onAvailabilityChange
           ? { programStatus, availabilityTarget, watchAvailability, availabilityModel, onAvailabilityChange }
           : null
@@ -267,12 +267,11 @@
     }
     async function loadHistory(invokeWorker) {
       const hrefs = preloadedUrls()
-      const [storeMods, openMods] = await Promise.all([
+      const [storeMods, open] = await Promise.all([
         importPreloadedBy(hrefs, /\/client-[^/]+\.js$/),
-        importPreloadedBy(hrefs, /\/open-existing-structured-session-[\w$-]+\.js$/),
+        loadDeferredHistoryOpener(hrefs, invokeWorker),
       ])
       const store = workspaceStore() || pickStore(storeMods)
-      const open = pickUnique(openMods, isHistoryOpener) || await loadDeferredHistoryOpener(hrefs, invokeWorker)
       const adapter = resolveSessionAdapter(storeMods)
       return { store, open, adapter, hasPreloads: hrefs.length > 0 }
     }
@@ -378,8 +377,8 @@
           (typeof p?.structuredTransport?.sessionId === 'string' && p.structuredTransport.sessionId.trim() !== ''),
         working: (p) => typeof p?.isWorking === 'boolean',
         disabled: (p) => typeof p?.disabled === 'boolean',
-        worktree: (p) => (typeof p?.worktreeId === 'string' && p.worktreeId.includes('::')) ||
-          (typeof p?.structuredTransport?.worktreeId === 'string' && p.structuredTransport.worktreeId.includes('::')),
+        worktree: (p) => (typeof p?.worktreeId === 'string' && (p.worktreeId.includes('::') || p.worktreeId.startsWith('folder:'))) ||
+          (typeof p?.structuredTransport?.worktreeId === 'string' && (p.structuredTransport.worktreeId.includes('::') || p.structuredTransport.worktreeId.startsWith('folder:'))),
       }, 40)
 
       const {
@@ -392,9 +391,9 @@
         session: (p) => typeof p?.sessionId === 'string' && p.sessionId.trim() !== '',
       }, 40)
 
-      const resolvedWorktreeId = (typeof worktreeProps?.worktreeId === 'string' && worktreeProps.worktreeId.includes('::'))
+      const resolvedWorktreeId = (typeof worktreeProps?.worktreeId === 'string' && (worktreeProps.worktreeId.includes('::') || worktreeProps.worktreeId.startsWith('folder:')))
         ? worktreeProps.worktreeId
-        : (typeof worktreeProps?.structuredTransport?.worktreeId === 'string' && worktreeProps.structuredTransport.worktreeId.includes('::'))
+        : (typeof worktreeProps?.structuredTransport?.worktreeId === 'string' && (worktreeProps.structuredTransport.worktreeId.includes('::') || worktreeProps.structuredTransport.worktreeId.startsWith('folder:')))
           ? worktreeProps.structuredTransport.worktreeId
           : ''
       const resolvedSessionId = (typeof sessionProps?.sessionId === 'string' && sessionProps.sessionId.trim())
@@ -456,6 +455,7 @@
     function resolveWorktreeCwd(composerProps) {
       const id = composerProps?.worktreeId || getStore()?.getState?.()?.activeWorktreeId
       if (typeof id !== 'string') return ''
+      if (id.startsWith('folder:')) return id.slice('folder:'.length).trim()
       const separator = id.indexOf('::')
       return separator < 0 ? '' : id.slice(separator + 2).trim()
     }
@@ -466,7 +466,7 @@
       for (const group of Object.values(tabs || {})) {
         if (!Array.isArray(group)) continue
         for (const tab of group) {
-          const agent = tab?.agent || tab?.agentType
+          const agent = tab?.agent || tab?.agentType || tab?.agentSessionAgent
           if (typeof agent === 'string' && agent) agents.add(agent)
         }
       }
@@ -489,6 +489,7 @@
   window.UIModuleLoader.register({
     id: 'ui-runtime',
     mount() {
+      for (const fn of cleanupFns.splice(0)) { try { fn() } catch {} }
       cleanupFns = []
       const domListeners = new Set()
       const chatListeners = new Set()
@@ -545,7 +546,7 @@
       }
 
       function findComposerToolbar(root) {
-        const textarea = root.querySelector('[data-native-chat-prompt-editor], textarea, [contenteditable="true"]')
+        const textarea = root.querySelector('[data-native-chat-prompt-editor]')
         if (!textarea) return null
         let container = textarea.parentElement
         for (let depth = 0; depth < 6 && container && container !== root; depth++) {
@@ -594,15 +595,14 @@
         const scopeId = composerScope?.dataset?.nativeChatComposerScope || null
         const ds = root.dataset || {}
         const toolbar = findComposerToolbar(root)
-        const sessionId = ds.nativeChatSessionId || ds.sessionId || sessionProps.sessionId || sessionObj.sessionId || sessionObj.id || scopeId || null
-        const paneKey = ds.nativeChatPaneKey || ds.paneKey || sessionProps.paneKey || null
+        const sessionId = ds.sessionId || sessionProps.sessionId || sessionObj.sessionId || sessionObj.id || scopeId || null
+        const paneKey = ds.paneKey || sessionProps.paneKey || null
         const agent = ds.nativeChatAgent || ds.agent || modelProps.agent || modelProps.activeAgent || sessionObj.agent || modelProps.provider || null
-        const provider = ds.nativeChatProvider || ds.provider || modelProps.provider || sessionObj.provider || agent || null
-        const model = ds.nativeChatModel || ds.model || modelProps.model || modelProps.selectedModel || sessionObj.model || null
+        const provider = ds.provider || modelProps.provider || sessionObj.provider || agent || null
+        const model = ds.model || modelProps.model || modelProps.selectedModel || sessionObj.model || null
         const worktreeId = ds.worktreeId || sessionProps.worktreeId || modelProps.worktreeId || sessionObj.worktreeId || null
         const isWorking = root.getAttribute('data-native-chat-working') === 'true'
         return {
-          rootEl: root,
           root,
           toolbar,
           sessionId,
@@ -613,7 +613,6 @@
           worktreeId,
           isWorking,
           hasNativePermission: hasNativePermissionButton(toolbar),
-          toolbarText: toolbar?.textContent || '',
         }
       }
 
@@ -771,7 +770,7 @@
           const out = []
           const roots = frameCache ? frameCache.getChatRoots() : document.querySelectorAll('[data-native-chat-root]')
           for (const root of roots) {
-            const textarea = root.querySelector('[data-native-chat-prompt-editor], textarea, [contenteditable="true"]')
+            const textarea = root.querySelector('[data-native-chat-prompt-editor]')
             const wrapper = textarea?.parentElement
             if (!wrapper) continue
             const meta = frameCache ? frameCache.getChatMeta(root) : extractChatMeta(root)
@@ -797,7 +796,7 @@
           for (const bar of candidates) {
             if (seen.has(bar)) continue
             seen.add(bar)
-            const msgEl = bar.closest('[data-native-chat-message-id], [data-message-id], [data-role], article') || bar.parentElement
+            const msgEl = bar.closest('[data-native-chat-message-id], [data-role], article') || bar.parentElement
             out.push({
               scope: bar,
               ctx: { actionBar: bar, messageEl: msgEl },
@@ -846,12 +845,11 @@
           const out = []
           const shell = document.querySelector('.settings-view-shell')
           if (shell) {
-            const container = shell.querySelector('[data-plugin-settings], [data-stacked]')?.parentElement || shell
+            const container = shell.querySelector('[data-stacked]')?.parentElement || shell
             const headingText = (shell.querySelector('h1, h2, h3')?.textContent || '').trim()
-            const pluginIdAttr = shell.getAttribute('data-plugin-id') || shell.querySelector('[data-plugin-id]')?.getAttribute('data-plugin-id') || null
             out.push({
               scope: container,
-              ctx: { shellEl: shell, containerEl: container, headingText, pluginId: pluginIdAttr },
+              ctx: { shellEl: shell, containerEl: container, headingText, pluginId: null },
               mount(host, entry) {
                 host.classList.add('uir-slot-block')
                 insertOrdered(container, host, entry.priority, entry.id)
@@ -935,10 +933,28 @@
 
       // Coalesce matching listeners, not mutation records or detached subtrees.
       const pendingDom = new Set()
+      const LIVE_OUTPUT_SEL = '[data-native-chat-message-id], [data-terminal-tab-id]'
+      const isLiveOutputRecord = (record) => {
+        if (record.type === 'characterData') return true
+        const target = record.target.nodeType === 1 ? record.target : record.target.parentElement
+        if (!target?.closest?.(LIVE_OUTPUT_SEL)) return false
+        if (record.type === 'childList') {
+          for (const node of [...record.addedNodes, ...record.removedNodes]) {
+            if (node.nodeType === 1 && (node.matches?.('[data-native-chat-root], [data-native-chat-composer-scope], [data-composer-control]') ||
+                node.querySelector?.('[data-native-chat-root], [data-native-chat-composer-scope], [data-composer-control]'))) {
+              return false
+            }
+          }
+        }
+        return true
+      }
+
       function scheduleDomTick(records) {
+        const onlyLiveOutput = Array.isArray(records) && records.length > 0 && records.every(isLiveOutputRecord)
         for (const listener of domListeners) {
           if (pendingDom.has(listener)) continue
           const { selector, ignore } = listener
+          if (onlyLiveOutput && !selector) continue
           if (!records || (!selector && !ignore) || records.some(record => {
             const target = record.target.nodeType === 1 ? record.target : record.target.parentElement
             if (ignore && target?.closest(ignore)) return false
@@ -948,6 +964,7 @@
           })) pendingDom.add(listener)
         }
         if (!mounted || rafScheduled) return
+        if (records && onlyLiveOutput && !pendingDom.size) return
         if (records && !pendingDom.size && !slotEntries.size && !chatListeners.size && !settingsWatchers.size && !refreshListeners.size) return
         rafScheduled = true
         const run = () => {
@@ -976,7 +993,7 @@
           childList: true,
           subtree: true,
           attributes: true,
-          attributeFilter: ['data-native-chat-working', 'data-native-chat-session-id', 'data-native-chat-model', 'data-native-chat-agent', 'data-native-chat-provider', 'data-agent-icon', 'alt', 'aria-label'],
+          attributeFilter: ['data-native-chat-working', 'data-native-chat-agent', 'data-agent-icon', 'alt', 'aria-label'],
         })
       }
       cleanupFns.push(() => {
@@ -1004,7 +1021,7 @@
             else menu.remove()
           } catch { menu.remove() }
         } else menu.remove()
-        if (!context) trigger.setAttribute('aria-expanded', 'false')
+        if (!context) trigger?.setAttribute('aria-expanded', 'false')
         onClose?.()
         if (restore && trigger?.isConnected) {
           if (context && trigger.tabIndex < 0 && !trigger.hasAttribute('tabindex')) trigger.tabIndex = -1
@@ -1023,7 +1040,7 @@
         if (!openPopover) return
         const { context, menu } = openPopover
         if (ev.key === 'Escape' || (context && ev.key === 'Tab')) {
-          if (context) { ev.preventDefault(); ev.stopPropagation() }
+          ev.preventDefault(); ev.stopPropagation()
           closePopover(true)
         } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(ev.key)) {
           if (context && !menu.contains(ev.target)) return
@@ -1062,12 +1079,16 @@
           if (!group.length) continue
           if (menu.childElementCount) {
             const sep = document.createElement('div')
-            sep.className = separatorClass
+            sep.className = separatorClass === 'uir-menu-separator' ? 'uir-menu-separator' : `uir-menu-separator ${separatorClass}`
             sep.setAttribute('role', 'separator')
             menu.appendChild(sep)
           }
           for (const item of group) {
-            if (item.nodeType === 1) { menu.appendChild(item); continue }
+            if (item.nodeType === 1) {
+              if (item.tagName === 'BUTTON' && item.getAttribute('role') === 'menuitem') item.classList.add('uir-menu-item')
+              menu.appendChild(item)
+              continue
+            }
             const button = document.createElement('button')
             button.type = 'button'
             button.className = 'uir-menu-item' + (item.danger ? ' uir-danger' : '')
@@ -1091,7 +1112,8 @@
         return { el: menu, close, reposition }
       }
 
-      function openPopoverMenu({ trigger, ariaLabel = 'Menu', items = [], note = '', side = 'top', align = 'start', onClose }) {
+      function openPopoverMenu({ trigger, ariaLabel = 'Menu', items = [], note = '', side = 'top', align = 'start', onClose } = {}) {
+        if (!trigger) return
         if (openPopover?.trigger === trigger) { closePopover(); return }
         closePopover()
         const menu = document.createElement('div')
@@ -1109,7 +1131,7 @@
           btn.innerHTML =
             `<span class="uir-menu-check">${item.checked ? ICONS.Check : ''}</span>` +
             `<div class="uir-menu-body">` +
-            `<span class="uir-menu-title${item.warning ? ' uir-warning text-status-warning' : ''}">${item.icon ? ICONS[item.icon] || item.icon : ''}<span>${escapeHtml(item.label)}</span></span>` +
+            `<span class="uir-menu-title${item.warning ? ' uir-warning text-status-warning' : ''}">${item.icon && Object.hasOwn(ICONS, item.icon) ? ICONS[item.icon] : ''}<span>${escapeHtml(item.label)}</span></span>` +
             (item.description ? `<div class="uir-menu-desc">${escapeHtml(item.description)}</div>` : '') +
             `</div>`
           btn.addEventListener('click', (ev) => {
@@ -1368,7 +1390,7 @@
             return settingsCache.has(pluginKey) ? settingsCache.get(pluginKey).value : null
           }
           settingsAppliedSeq.set(pluginKey, seq)
-          const val = (res && typeof res === 'object') ? (res.values ?? res.settings ?? res) : res
+          const val = (res && typeof res === 'object') ? (res.values ?? res) : res
           const json = JSON.stringify(val ?? null)
           const prev = settingsCache.get(pluginKey)
           settingsCache.set(pluginKey, { value: val, json })
@@ -1507,7 +1529,7 @@
           nativeChatRoot: document.querySelectorAll('[data-native-chat-root]').length,
           composerCard: document.querySelectorAll('.native-chat-composer-card').length,
           permissionsSlot: document.querySelectorAll('[data-composer-control="permissions"]').length,
-          promptEditor: document.querySelectorAll('[data-native-chat-prompt-editor], [data-native-chat-root] textarea').length,
+          promptEditor: document.querySelectorAll('[data-native-chat-prompt-editor]').length,
           sidebarList: document.querySelectorAll('[data-compact-agent-list]').length,
           settingsShell: document.querySelectorAll('.settings-view-shell').length,
           storeAvailable: Boolean(getStore()),
@@ -1689,12 +1711,14 @@
           if (!Array.isArray(parts) || parts.length !== 5 || !parts[0]?.props?.provider) continue
           const body = parts[2]
           const windows = []
-          const add = (key, w, display) => {
+          const add = (key, w, display, group = '') => {
             if (!Number.isFinite(w?.usedPercent) || !['used', 'remaining'].includes(display)) return false
             const usedPercent = Math.max(0, Math.min(100, w.usedPercent))
             const reset = w.resetsAt
             const resetAt = Number.isFinite(reset) ? new Date(reset < 1e11 ? reset * 1000 : reset).toJSON() : reset
-            windows.push({ key, display, usedPercent, percent: Math.round(display === 'used' ? usedPercent : 100 - usedPercent), resetAt })
+            const item = { key, display, usedPercent, percent: Math.round(display === 'used' ? usedPercent : 100 - usedPercent), resetAt }
+            if (group) item.group = group
+            windows.push(item)
             return true
           }
           if (Array.isArray(body)) {
@@ -1704,10 +1728,31 @@
               const key = ['headline', 'fallback'].includes(fragment.key) ? p.label : fragment.key
               return add(key || '', p.w, p.display)
             })) continue
+          } else if (Array.isArray(body?.props?.visibleBuckets)) {
+            const { visibleBuckets, display } = body.props
+            const groups = new Map()
+            for (const b of visibleBuckets) {
+              const g = typeof b?.group === 'string' ? b.group : ''
+              if (!groups.has(g)) groups.set(g, [])
+              groups.get(g).push(b)
+            }
+            let ok = true
+            for (const [group, list] of groups) {
+              list.sort((a, b) => (a?.windowMinutes ?? 0) - (b?.windowMinutes ?? 0))
+              for (const b of list) {
+                const m = Number(b?.windowMinutes)
+                const key = m === 300 ? 'session'
+                  : m === 10080 ? 'weekly'
+                  : m >= 40000 ? 'monthly'
+                  : Number.isFinite(m) && m > 0 ? (m % 1440 === 0 ? `${m / 1440}d` : m % 60 === 0 ? `${m / 60}h` : `${m}m`)
+                  : ''
+                if (!add(key, b, display, group)) { ok = false; break }
+              }
+              if (!ok) break
+            }
+            if (!ok) continue
           } else {
-            const p = body?.props
-            if (!p?.limits || !p.template?.startsWith?.('«CUE»')) continue
-            for (const key of ['session', 'weekly', 'fableWeekly', 'monthly']) add(key, p.limits[key], p.display)
+            continue
           }
           if (!windows.length) continue
           const nodes = [...host.children].filter(el => !el.hasAttribute('data-uir-replacement'))
@@ -1775,7 +1820,6 @@
           getStore,
           ...createHostAdapters(getStore),
           chat: createChatHost({ findReactProps, getStore }, window, document),
-          getReactProps: fiberPropsOf,
           findReactProps,
           fiberPropsOf,
           getComposers,
@@ -1784,10 +1828,6 @@
         bus,
         slots: {
           register: registerSlot,
-          mount: (slotName, idOrOpts, maybeOpts) =>
-            typeof idOrOpts === 'string'
-              ? registerSlot(slotName, { id: idOrOpts, ...(maybeOpts || {}) })
-              : registerSlot(slotName, idOrOpts),
           composerLeft: (opts) => registerSlot('composer.left', opts),
           composerRight: (opts) => registerSlot('composer.right', opts),
           composerOverlay: (opts) => registerSlot('composer.overlay', opts),
@@ -1908,14 +1948,12 @@
       }
 
       window.UIRuntime = api
-      window.UIModuleLoaderCore = api
       scheduleDomTick()
       return api
     },
     unmount() {
       for (const fn of cleanupFns.splice(0)) { try { fn() } catch {} }
       delete window.UIRuntime
-      delete window.UIModuleLoaderCore
     },
   })
 })()

@@ -80,8 +80,8 @@ export default function createChatHost({ findReactProps: findProps, getStore }, 
         (typeof p?.structuredTransport?.sessionId === 'string' && p.structuredTransport.sessionId.trim() !== ''),
       working: (p) => typeof p?.isWorking === 'boolean',
       disabled: (p) => typeof p?.disabled === 'boolean',
-      worktree: (p) => (typeof p?.worktreeId === 'string' && p.worktreeId.includes('::')) ||
-        (typeof p?.structuredTransport?.worktreeId === 'string' && p.structuredTransport.worktreeId.includes('::')),
+      worktree: (p) => (typeof p?.worktreeId === 'string' && (p.worktreeId.includes('::') || p.worktreeId.startsWith('folder:'))) ||
+        (typeof p?.structuredTransport?.worktreeId === 'string' && (p.structuredTransport.worktreeId.includes('::') || p.structuredTransport.worktreeId.startsWith('folder:'))),
     }, 40)
 
     const {
@@ -94,9 +94,9 @@ export default function createChatHost({ findReactProps: findProps, getStore }, 
       session: (p) => typeof p?.sessionId === 'string' && p.sessionId.trim() !== '',
     }, 40)
 
-    const resolvedWorktreeId = (typeof worktreeProps?.worktreeId === 'string' && worktreeProps.worktreeId.includes('::'))
+    const resolvedWorktreeId = (typeof worktreeProps?.worktreeId === 'string' && (worktreeProps.worktreeId.includes('::') || worktreeProps.worktreeId.startsWith('folder:')))
       ? worktreeProps.worktreeId
-      : (typeof worktreeProps?.structuredTransport?.worktreeId === 'string' && worktreeProps.structuredTransport.worktreeId.includes('::'))
+      : (typeof worktreeProps?.structuredTransport?.worktreeId === 'string' && (worktreeProps.structuredTransport.worktreeId.includes('::') || worktreeProps.structuredTransport.worktreeId.startsWith('folder:')))
         ? worktreeProps.structuredTransport.worktreeId
         : ''
     const resolvedSessionId = (typeof sessionProps?.sessionId === 'string' && sessionProps.sessionId.trim())
@@ -158,6 +158,7 @@ export default function createChatHost({ findReactProps: findProps, getStore }, 
   function resolveWorktreeCwd(composerProps) {
     const id = composerProps?.worktreeId || getStore()?.getState?.()?.activeWorktreeId
     if (typeof id !== 'string') return ''
+    if (id.startsWith('folder:')) return id.slice('folder:'.length).trim()
     const separator = id.indexOf('::')
     return separator < 0 ? '' : id.slice(separator + 2).trim()
   }
@@ -168,7 +169,7 @@ export default function createChatHost({ findReactProps: findProps, getStore }, 
     for (const group of Object.values(tabs || {})) {
       if (!Array.isArray(group)) continue
       for (const tab of group) {
-        const agent = tab?.agent || tab?.agentType
+        const agent = tab?.agent || tab?.agentType || tab?.agentSessionAgent
         if (typeof agent === 'string' && agent) agents.add(agent)
       }
     }

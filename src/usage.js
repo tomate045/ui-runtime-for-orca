@@ -31,12 +31,14 @@ function readUsageRows(trigger) {
     if (!Array.isArray(parts) || parts.length !== 5 || !parts[0]?.props?.provider) continue
     const body = parts[2]
     const windows = []
-    const add = (key, w, display) => {
+    const add = (key, w, display, group = '') => {
       if (!Number.isFinite(w?.usedPercent) || !['used', 'remaining'].includes(display)) return false
       const usedPercent = Math.max(0, Math.min(100, w.usedPercent))
       const reset = w.resetsAt
       const resetAt = Number.isFinite(reset) ? new Date(reset < 1e11 ? reset * 1000 : reset).toJSON() : reset
-      windows.push({ key, display, usedPercent, percent: Math.round(display === 'used' ? usedPercent : 100 - usedPercent), resetAt })
+      const item = { key, display, usedPercent, percent: Math.round(display === 'used' ? usedPercent : 100 - usedPercent), resetAt }
+      if (group) item.group = group
+      windows.push(item)
       return true
     }
     if (Array.isArray(body)) {
@@ -46,10 +48,31 @@ function readUsageRows(trigger) {
         const key = ['headline', 'fallback'].includes(fragment.key) ? p.label : fragment.key
         return add(key || '', p.w, p.display)
       })) continue
+    } else if (Array.isArray(body?.props?.visibleBuckets)) {
+      const { visibleBuckets, display } = body.props
+      const groups = new Map()
+      for (const b of visibleBuckets) {
+        const g = typeof b?.group === 'string' ? b.group : ''
+        if (!groups.has(g)) groups.set(g, [])
+        groups.get(g).push(b)
+      }
+      let ok = true
+      for (const [group, list] of groups) {
+        list.sort((a, b) => (a?.windowMinutes ?? 0) - (b?.windowMinutes ?? 0))
+        for (const b of list) {
+          const m = Number(b?.windowMinutes)
+          const key = m === 300 ? 'session'
+            : m === 10080 ? 'weekly'
+            : m >= 40000 ? 'monthly'
+            : Number.isFinite(m) && m > 0 ? (m % 1440 === 0 ? `${m / 1440}d` : m % 60 === 0 ? `${m / 60}h` : `${m}m`)
+            : ''
+          if (!add(key, b, display, group)) { ok = false; break }
+        }
+        if (!ok) break
+      }
+      if (!ok) continue
     } else {
-      const p = body?.props
-      if (!p?.limits || !p.template?.startsWith?.('«CUE»')) continue
-      for (const key of ['session', 'weekly', 'fableWeekly', 'monthly']) add(key, p.limits[key], p.display)
+      continue
     }
     if (!windows.length) continue
     const nodes = [...host.children].filter(el => !el.hasAttribute('data-uir-replacement'))

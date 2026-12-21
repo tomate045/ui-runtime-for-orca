@@ -145,7 +145,7 @@
   transition: background-color 100ms ease, color 100ms ease;
 }
 
-:where(.uir-menu-item[role="menuitemradio"]) { padding-left: 32px; }
+:where(.uir-menu-item:has(> .uir-menu-check)) { padding-left: 32px; }
 :where(.uir-menu-item:enabled:hover, .uir-menu-item:focus-visible) {
   background: var(--uir-menu-item-hover-bg, var(--uir-menu-highlight));
   color: var(--uir-menu-item-hover-fg, inherit);
@@ -354,9 +354,52 @@
   :where(.uir-toggle, .uir-btn, .uir-menu-item), :where(.uir-toggle)::after { transition: none; }
 }
 
-:where(.uir-context) { width: max-content; min-width: min(176px, calc(100vw - 8px)); }
-:where(.uir-menu-separator) { height: 1px; margin: 6px -6px; background: var(--border); }
-:where(.uir-danger) { color: var(--destructive); }
+:where(.uir-context) {
+  width: max-content;
+  min-width: min(176px, calc(100vw - 8px));
+  max-width: calc(100vw - 8px);
+  max-height: calc(100vh - 8px);
+}
+:where(.uir-context .uir-menu-item) {
+  align-items: center;
+  gap: 8px;
+  cursor: default;
+}
+:where(.uir-context .uir-menu-item svg) {
+  color: var(--muted-foreground, currentColor);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+:where(.uir-context .uir-menu-item:disabled) {
+  opacity: 0.4;
+  pointer-events: none;
+  cursor: default;
+}
+:where(.uir-menu-separator) {
+  height: 1px;
+  margin: 6px -6px;
+  background: var(--menu-separator, var(--menu-separator-default, var(--border)));
+}
+:where(.uir-menu-shortcut) {
+  margin-left: auto;
+  flex: none;
+  white-space: nowrap;
+  padding-left: 16px;
+  font: inherit;
+  letter-spacing: normal;
+  color: var(--muted-foreground);
+}
+:where(.uir-danger) { color: color-mix(in srgb, var(--destructive, #dc2626) 78%, black); }
+:where(.dark .uir-danger) { color: var(--destructive, #ef4444); }
+:where(.uir-menu-item.uir-danger svg) { color: currentColor; }
+:where(.uir-menu-item.uir-danger:enabled:hover, .uir-menu-item.uir-danger:focus-visible) {
+  background: color-mix(in srgb, var(--destructive, #dc2626) 10%, transparent);
+  color: color-mix(in srgb, var(--destructive, #dc2626) 78%, black);
+}
+:where(.dark .uir-menu-item.uir-danger:enabled:hover, .dark .uir-menu-item.uir-danger:focus-visible) {
+  background: color-mix(in srgb, var(--destructive, #ef4444) 20%, transparent);
+  color: var(--destructive, #ef4444);
+}
 :where(.uir-usage-chip, .uir-usage-list) {
   display: inline-flex;
   align-items: center;

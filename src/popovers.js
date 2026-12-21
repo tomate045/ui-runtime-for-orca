@@ -10,7 +10,7 @@ function closePopover(restore = false) {
       else menu.remove()
     } catch { menu.remove() }
   } else menu.remove()
-  if (!context) trigger.setAttribute('aria-expanded', 'false')
+  if (!context) trigger?.setAttribute('aria-expanded', 'false')
   onClose?.()
   if (restore && trigger?.isConnected) {
     if (context && trigger.tabIndex < 0 && !trigger.hasAttribute('tabindex')) trigger.tabIndex = -1
@@ -29,7 +29,7 @@ const onKeyDown = (ev) => {
   if (!openPopover) return
   const { context, menu } = openPopover
   if (ev.key === 'Escape' || (context && ev.key === 'Tab')) {
-    if (context) { ev.preventDefault(); ev.stopPropagation() }
+    ev.preventDefault(); ev.stopPropagation()
     closePopover(true)
   } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(ev.key)) {
     if (context && !menu.contains(ev.target)) return
@@ -68,12 +68,16 @@ function openContextMenu({ x, y, groups, menu = document.createElement('div'),
     if (!group.length) continue
     if (menu.childElementCount) {
       const sep = document.createElement('div')
-      sep.className = separatorClass
+      sep.className = separatorClass === 'uir-menu-separator' ? 'uir-menu-separator' : `uir-menu-separator ${separatorClass}`
       sep.setAttribute('role', 'separator')
       menu.appendChild(sep)
     }
     for (const item of group) {
-      if (item.nodeType === 1) { menu.appendChild(item); continue }
+      if (item.nodeType === 1) {
+        if (item.tagName === 'BUTTON' && item.getAttribute('role') === 'menuitem') item.classList.add('uir-menu-item')
+        menu.appendChild(item)
+        continue
+      }
       const button = document.createElement('button')
       button.type = 'button'
       button.className = 'uir-menu-item' + (item.danger ? ' uir-danger' : '')
@@ -97,7 +101,8 @@ function openContextMenu({ x, y, groups, menu = document.createElement('div'),
   return { el: menu, close, reposition }
 }
 
-function openPopoverMenu({ trigger, ariaLabel = 'Menu', items = [], note = '', side = 'top', align = 'start', onClose }) {
+function openPopoverMenu({ trigger, ariaLabel = 'Menu', items = [], note = '', side = 'top', align = 'start', onClose } = {}) {
+  if (!trigger) return
   if (openPopover?.trigger === trigger) { closePopover(); return }
   closePopover()
   const menu = document.createElement('div')
@@ -115,7 +120,7 @@ function openPopoverMenu({ trigger, ariaLabel = 'Menu', items = [], note = '', s
     btn.innerHTML =
       `<span class="uir-menu-check">${item.checked ? ICONS.Check : ''}</span>` +
       `<div class="uir-menu-body">` +
-      `<span class="uir-menu-title${item.warning ? ' uir-warning text-status-warning' : ''}">${item.icon ? ICONS[item.icon] || item.icon : ''}<span>${escapeHtml(item.label)}</span></span>` +
+      `<span class="uir-menu-title${item.warning ? ' uir-warning text-status-warning' : ''}">${item.icon && Object.hasOwn(ICONS, item.icon) ? ICONS[item.icon] : ''}<span>${escapeHtml(item.label)}</span></span>` +
       (item.description ? `<div class="uir-menu-desc">${escapeHtml(item.description)}</div>` : '') +
       `</div>`
     btn.addEventListener('click', (ev) => {

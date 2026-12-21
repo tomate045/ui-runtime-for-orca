@@ -39,7 +39,7 @@ async function fetchPluginSettings(pluginKey) {
       return settingsCache.has(pluginKey) ? settingsCache.get(pluginKey).value : null
     }
     settingsAppliedSeq.set(pluginKey, seq)
-    const val = (res && typeof res === 'object') ? (res.values ?? res.settings ?? res) : res
+    const val = (res && typeof res === 'object') ? (res.values ?? res) : res
     const json = JSON.stringify(val ?? null)
     const prev = settingsCache.get(pluginKey)
     settingsCache.set(pluginKey, { value: val, json })

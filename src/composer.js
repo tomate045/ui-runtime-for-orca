@@ -1,5 +1,5 @@
 function findComposerToolbar(root) {
-  const textarea = root.querySelector('[data-native-chat-prompt-editor], textarea, [contenteditable="true"]')
+  const textarea = root.querySelector('[data-native-chat-prompt-editor]')
   if (!textarea) return null
   let container = textarea.parentElement
   for (let depth = 0; depth < 6 && container && container !== root; depth++) {
@@ -48,15 +48,14 @@ function extractChatMeta(root) {
   const scopeId = composerScope?.dataset?.nativeChatComposerScope || null
   const ds = root.dataset || {}
   const toolbar = findComposerToolbar(root)
-  const sessionId = ds.nativeChatSessionId || ds.sessionId || sessionProps.sessionId || sessionObj.sessionId || sessionObj.id || scopeId || null
-  const paneKey = ds.nativeChatPaneKey || ds.paneKey || sessionProps.paneKey || null
+  const sessionId = ds.sessionId || sessionProps.sessionId || sessionObj.sessionId || sessionObj.id || scopeId || null
+  const paneKey = ds.paneKey || sessionProps.paneKey || null
   const agent = ds.nativeChatAgent || ds.agent || modelProps.agent || modelProps.activeAgent || sessionObj.agent || modelProps.provider || null
-  const provider = ds.nativeChatProvider || ds.provider || modelProps.provider || sessionObj.provider || agent || null
-  const model = ds.nativeChatModel || ds.model || modelProps.model || modelProps.selectedModel || sessionObj.model || null
+  const provider = ds.provider || modelProps.provider || sessionObj.provider || agent || null
+  const model = ds.model || modelProps.model || modelProps.selectedModel || sessionObj.model || null
   const worktreeId = ds.worktreeId || sessionProps.worktreeId || modelProps.worktreeId || sessionObj.worktreeId || null
   const isWorking = root.getAttribute('data-native-chat-working') === 'true'
   return {
-    rootEl: root,
     root,
     toolbar,
     sessionId,
@@ -67,7 +66,6 @@ function extractChatMeta(root) {
     worktreeId,
     isWorking,
     hasNativePermission: hasNativePermissionButton(toolbar),
-    toolbarText: toolbar?.textContent || '',
   }
 }
 

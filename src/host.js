@@ -40,7 +40,6 @@ function createHostAdapters(getStore) {
     if (!adapter || ['currentRevision', 'matchRevision', 'hasCapability', 'callRpc'].some((k) => typeof adapter[k] !== 'function')) {
       return { deleteSession: null, renameSession: null }
     }
-    const resolveTarget = typeof adapter.resolveTarget === 'function' ? adapter.resolveTarget : resolveRuntimeTarget
     const resolveRemoteOptions = async (target, session, capability) => {
       if (target.kind !== 'environment') return undefined
       const environmentId = target.environmentId
@@ -53,7 +52,7 @@ function createHostAdapters(getStore) {
     return {
       deleteSession: async (session) => {
         if (!session?.id || !session?.hostId) throw new Error('host-unavailable')
-        const target = resolveTarget(session.hostId)
+        const target = resolveRuntimeTarget(session.hostId)
         if (!target) throw new Error('host-unavailable')
         const options = await resolveRemoteOptions(target, session, 'agentSession.delete.v1')
         return adapter.callRpc(target, 'agentSession.delete', { sessionId: session.id }, options)
@@ -62,7 +61,7 @@ function createHostAdapters(getStore) {
         const trimmed = typeof name === 'string' ? name.trim() : ''
         if (!trimmed) throw new Error('empty-name')
         if (!session?.id || !session?.hostId) throw new Error('host-unavailable')
-        const target = resolveTarget(session.hostId)
+        const target = resolveRuntimeTarget(session.hostId)
         if (!target) throw new Error('host-unavailable')
         const options = await resolveRemoteOptions(target, session, null)
         return adapter.callRpc(target, 'agentSession.rename', { sessionId: session.id, name: trimmed }, options)
@@ -140,8 +139,9 @@ function createHostAdapters(getStore) {
         /\.pairingRevision\b/, /\.holders\b/, /queueMicrotask\(/)
       const availabilityModel = fnWith(activationExports, /\.get\(/, /\?\.model\b/)
       const availListeners = [...new Set(activationExports)].filter((v) => typeof v === 'function' && v.length === 1 && /\.add\(/.test(fnSource(v)) && /\.delete\(/.test(fnSource(v)))
-      const onAvailabilityChange = fnWith(activationExports, (v) => v.length === 1, /\.add\(/, /\.delete\(/)
-        || (availListeners.length ? (cb) => { const unsubs = availListeners.map((fn) => fn(cb)); return () => { for (const u of unsubs) if (typeof u === 'function') u() } } : null)
+      const onAvailabilityChange = availListeners.length
+        ? (cb) => { const unsubs = availListeners.map((fn) => fn(cb)); return () => { for (const u of unsubs) if (typeof u === 'function') u() } }
+        : null
       const nativeAvailability = programStatus && availabilityTarget && watchAvailability && onAvailabilityChange
         ? { programStatus, availabilityTarget, watchAvailability, availabilityModel, onAvailabilityChange }
         : null
@@ -198,12 +198,11 @@ function createHostAdapters(getStore) {
   }
   async function loadHistory(invokeWorker) {
     const hrefs = preloadedUrls()
-    const [storeMods, openMods] = await Promise.all([
+    const [storeMods, open] = await Promise.all([
       importPreloadedBy(hrefs, /\/client-[^/]+\.js$/),
-      importPreloadedBy(hrefs, /\/open-existing-structured-session-[\w$-]+\.js$/),
+      loadDeferredHistoryOpener(hrefs, invokeWorker),
     ])
     const store = workspaceStore() || pickStore(storeMods)
-    const open = pickUnique(openMods, isHistoryOpener) || await loadDeferredHistoryOpener(hrefs, invokeWorker)
     const adapter = resolveSessionAdapter(storeMods)
     return { store, open, adapter, hasPreloads: hrefs.length > 0 }
   }

@@ -243,6 +243,7 @@ function createMiniDom({ deferRaf = false } = {}) {
     doc,
     runtime,
     sandbox,
+    remount: () => registered.mount(),
     unmount: () => registered.unmount(),
     store,
     triggerMutation: records => observerCb?.(records),
@@ -256,12 +257,13 @@ test('named slots mount in priority order, prevent duplicates, and unmount clean
   const { doc, runtime, unmount } = createMiniDom()
   const root = doc.createElement('div')
   root.setAttribute('data-native-chat-root', 'true')
-  root.setAttribute('data-native-chat-session-id', 'sess-1')
+  root.setAttribute('data-session-id', 'sess-1')
   root.setAttribute('data-native-chat-working', 'false')
   const card = doc.createElement('div')
   card.classList.add('native-chat-composer-card')
   const taWrap = doc.createElement('div')
-  taWrap.appendChild(doc.createElement('textarea'))
+  const ta = doc.createElement('textarea'); ta.setAttribute('data-native-chat-prompt-editor', 'true')
+  taWrap.appendChild(ta)
   const toolbar = doc.createElement('div')
   const permSlot = doc.createElement('div')
   permSlot.setAttribute('data-composer-control', 'permissions')
@@ -302,7 +304,7 @@ test('orca.getActiveChat and onChatChange detect working state and session trans
   const { doc, runtime, unmount, triggerMutation } = createMiniDom()
   const root = doc.createElement('div')
   root.setAttribute('data-native-chat-root', 'true')
-  root.setAttribute('data-native-chat-session-id', 's1')
+  root.setAttribute('data-session-id', 's1')
   root.setAttribute('data-native-chat-working', 'false')
   doc.body.appendChild(root)
 
@@ -389,7 +391,8 @@ test('unmount() tears down registered slots and open confirm() dialogs without l
   const card = doc.createElement('div')
   card.classList.add('native-chat-composer-card')
   const taWrap = doc.createElement('div')
-  taWrap.appendChild(doc.createElement('textarea'))
+  const ta = doc.createElement('textarea'); ta.setAttribute('data-native-chat-prompt-editor', 'true')
+  taWrap.appendChild(ta)
   const toolbar = doc.createElement('div')
   toolbar.appendChild(doc.createElement('button'))
   toolbar.appendChild(doc.createElement('button'))
@@ -429,7 +432,8 @@ test('syncSlots caches composer lookups within a single flush pass across multip
   const card = doc.createElement('div')
   card.classList.add('native-chat-composer-card')
   const taWrap = doc.createElement('div')
-  taWrap.appendChild(doc.createElement('textarea'))
+  const ta = doc.createElement('textarea'); ta.setAttribute('data-native-chat-prompt-editor', 'true')
+  taWrap.appendChild(ta)
   const toolbar = doc.createElement('div')
   toolbar.appendChild(doc.createElement('button'))
   toolbar.appendChild(doc.createElement('button'))
@@ -472,7 +476,7 @@ test('orca.findReactProps walks ancestor fibers and ui.toast supports actions ar
       return: null,
     },
   }
-  assert.equal(runtime.orca.getReactProps(el)?.label, 'leaf')
+  assert.equal(runtime.orca.fiberPropsOf(el)?.label, 'leaf')
   assert.equal(runtime.orca.findReactProps(el, (p) => Boolean(p.sessionId))?.sessionId, 'sess-99')
 
   const hits = []
@@ -667,7 +671,8 @@ test('settings poller only runs while settings view is mounted and composer look
   const card = doc.createElement('div')
   card.classList.add('native-chat-composer-card')
   const taWrap = doc.createElement('div')
-  taWrap.appendChild(doc.createElement('textarea'))
+  const ta = doc.createElement('textarea'); ta.setAttribute('data-native-chat-prompt-editor', 'true')
+  taWrap.appendChild(ta)
   const singleBtnRow = doc.createElement('div')
   singleBtnRow.appendChild(doc.createElement('button'))
   const toolbar = doc.createElement('div')
@@ -819,6 +824,33 @@ test('openPopoverMenu escapes HTML in label and description', () => {
   unmount()
 })
 
+test('openContextMenu applies uir-menu-item to custom menuitem buttons and keeps uir-menu-separator', () => {
+  const { doc, runtime, unmount } = createMiniDom()
+  const customBtn = doc.createElement('button')
+  customBtn.setAttribute('role', 'menuitem')
+  customBtn.className = 'custom-item'
+  const secondBtn = doc.createElement('button')
+  secondBtn.setAttribute('role', 'menuitem')
+  const handle = runtime.ui.openContextMenu({
+    x: 20,
+    y: 30,
+    groups: [[customBtn], [secondBtn]],
+    separatorClass: 'custom-sep',
+  })
+  assert.ok(handle)
+  assert.ok(handle.el.classList.contains('uir-menu'))
+  assert.ok(handle.el.classList.contains('uir-context'))
+  assert.ok(customBtn.classList.contains('uir-menu-item'))
+  assert.ok(customBtn.classList.contains('custom-item'))
+  assert.ok(secondBtn.classList.contains('uir-menu-item'))
+  const sep = handle.el.querySelector('[role="separator"]')
+  assert.ok(sep)
+  assert.ok(sep.classList.contains('uir-menu-separator'))
+  assert.ok(sep.classList.contains('custom-sep'))
+  handle.close()
+  unmount()
+})
+
 test('UI Runtime main.mjs activate/deactivate tracks and disposes listeners and commands', async () => {
   const os = await import('node:os')
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uir-main-test-'))
@@ -857,13 +889,14 @@ test('regression: onChatChange does not emit a spurious callback when chat state
   const { doc, runtime, triggerMutation, unmount } = createMiniDom()
   const root = doc.createElement('div')
   root.setAttribute('data-native-chat-root', 'true')
-  root.setAttribute('data-native-chat-session-id', 's-dup')
-  root.setAttribute('data-native-chat-pane-key', 'pane-1')
+  root.setAttribute('data-session-id', 's-dup')
+  root.setAttribute('data-pane-key', 'pane-1')
   root.setAttribute('data-native-chat-working', 'false')
   const card = doc.createElement('div')
   card.classList.add('native-chat-composer-card')
   const taWrap = doc.createElement('div')
-  taWrap.appendChild(doc.createElement('textarea'))
+  const ta = doc.createElement('textarea'); ta.setAttribute('data-native-chat-prompt-editor', 'true')
+  taWrap.appendChild(ta)
   const toolbar = doc.createElement('div')
   toolbar.appendChild(doc.createElement('button'))
   toolbar.appendChild(doc.createElement('button'))
@@ -877,7 +910,7 @@ test('regression: onChatChange does not emit a spurious callback when chat state
   triggerMutation([{ target: root, addedNodes: [], removedNodes: [] }])
   assert.equal(seen.length, 0, 'unchanged paneKey must not trigger spurious initial callback')
 
-  root.setAttribute('data-native-chat-pane-key', 'pane-2')
+  root.setAttribute('data-pane-key', 'pane-2')
   triggerMutation([{ target: root, addedNodes: [], removedNodes: [] }])
   assert.equal(seen.length, 1)
   assert.equal(seen[0].paneKey, 'pane-2')
@@ -954,3 +987,35 @@ test('regression: out-of-order fetchPluginSettings responses never roll back cac
 
   unmount()
 })
+
+test('regression: openPopoverMenu guards missing trigger and ignores unknown raw HTML icon', () => {
+  const { doc, runtime, unmount } = createMiniDom()
+  assert.doesNotThrow(() => runtime.ui.openPopoverMenu({ items: [{ label: 'noop' }] }))
+  assert.equal(doc.querySelector('.uir-menu'), null)
+
+  const trigger = doc.createElement('button')
+  doc.body.appendChild(trigger)
+  runtime.ui.openPopoverMenu({
+    trigger,
+    items: [
+      { icon: '<img src=x onerror=alert(1)>', label: 'Safe' },
+      { icon: 'toString', label: 'Proto' },
+    ],
+  })
+  const items = doc.querySelectorAll('.uir-menu-item')
+  assert.equal(items.length, 2)
+  assert.ok(!items[0].textContent.includes('<img'))
+  assert.ok(!items[1].textContent.includes('function toString'))
+  unmount()
+})
+
+test('regression: repeated mount() cleans up previous listeners and timers without leaking', () => {
+  const { doc, remount, unmount } = createMiniDom()
+  const before = doc._listeners.get('pointerdown')?.size || 0
+  remount()
+  const after = doc._listeners.get('pointerdown')?.size || 0
+  assert.equal(after, before, 'double mount must not accumulate duplicate document listeners')
+  unmount()
+  assert.equal(doc._listeners.get('pointerdown')?.size || 0, 0)
+})
+

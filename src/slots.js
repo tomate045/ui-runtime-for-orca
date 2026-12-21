@@ -85,7 +85,7 @@ function resolveSlotTargets(slotName, frameCache = null) {
     const out = []
     const roots = frameCache ? frameCache.getChatRoots() : document.querySelectorAll('[data-native-chat-root]')
     for (const root of roots) {
-      const textarea = root.querySelector('[data-native-chat-prompt-editor], textarea, [contenteditable="true"]')
+      const textarea = root.querySelector('[data-native-chat-prompt-editor]')
       const wrapper = textarea?.parentElement
       if (!wrapper) continue
       const meta = frameCache ? frameCache.getChatMeta(root) : extractChatMeta(root)
@@ -111,7 +111,7 @@ function resolveSlotTargets(slotName, frameCache = null) {
     for (const bar of candidates) {
       if (seen.has(bar)) continue
       seen.add(bar)
-      const msgEl = bar.closest('[data-native-chat-message-id], [data-message-id], [data-role], article') || bar.parentElement
+      const msgEl = bar.closest('[data-native-chat-message-id], [data-role], article') || bar.parentElement
       out.push({
         scope: bar,
         ctx: { actionBar: bar, messageEl: msgEl },
@@ -160,12 +160,11 @@ function resolveSlotTargets(slotName, frameCache = null) {
     const out = []
     const shell = document.querySelector('.settings-view-shell')
     if (shell) {
-      const container = shell.querySelector('[data-plugin-settings], [data-stacked]')?.parentElement || shell
+      const container = shell.querySelector('[data-stacked]')?.parentElement || shell
       const headingText = (shell.querySelector('h1, h2, h3')?.textContent || '').trim()
-      const pluginIdAttr = shell.getAttribute('data-plugin-id') || shell.querySelector('[data-plugin-id]')?.getAttribute('data-plugin-id') || null
       out.push({
         scope: container,
-        ctx: { shellEl: shell, containerEl: container, headingText, pluginId: pluginIdAttr },
+        ctx: { shellEl: shell, containerEl: container, headingText, pluginId: null },
         mount(host, entry) {
           host.classList.add('uir-slot-block')
           insertOrdered(container, host, entry.priority, entry.id)

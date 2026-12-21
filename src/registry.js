@@ -52,7 +52,7 @@ function checkHealth() {
     nativeChatRoot: document.querySelectorAll('[data-native-chat-root]').length,
     composerCard: document.querySelectorAll('.native-chat-composer-card').length,
     permissionsSlot: document.querySelectorAll('[data-composer-control="permissions"]').length,
-    promptEditor: document.querySelectorAll('[data-native-chat-prompt-editor], [data-native-chat-root] textarea').length,
+    promptEditor: document.querySelectorAll('[data-native-chat-prompt-editor]').length,
     sidebarList: document.querySelectorAll('[data-compact-agent-list]').length,
     settingsShell: document.querySelectorAll('.settings-view-shell').length,
     storeAvailable: Boolean(getStore()),

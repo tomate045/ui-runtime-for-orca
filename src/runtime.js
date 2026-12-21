@@ -44,6 +44,7 @@
   window.UIModuleLoader.register({
     id: 'ui-runtime',
     mount() {
+      for (const fn of cleanupFns.splice(0)) { try { fn() } catch {} }
       cleanupFns = []
       const domListeners = new Set()
       const chatListeners = new Set()
@@ -115,7 +116,6 @@
           getStore,
           ...createHostAdapters(getStore),
           chat: createChatHost({ findReactProps, getStore }, window, document),
-          getReactProps: fiberPropsOf,
           findReactProps,
           fiberPropsOf,
           getComposers,
@@ -124,10 +124,6 @@
         bus,
         slots: {
           register: registerSlot,
-          mount: (slotName, idOrOpts, maybeOpts) =>
-            typeof idOrOpts === 'string'
-              ? registerSlot(slotName, { id: idOrOpts, ...(maybeOpts || {}) })
-              : registerSlot(slotName, idOrOpts),
           composerLeft: (opts) => registerSlot('composer.left', opts),
           composerRight: (opts) => registerSlot('composer.right', opts),
           composerOverlay: (opts) => registerSlot('composer.overlay', opts),
@@ -248,14 +244,12 @@
       }
 
       window.UIRuntime = api
-      window.UIModuleLoaderCore = api
       scheduleDomTick()
       return api
     },
     unmount() {
       for (const fn of cleanupFns.splice(0)) { try { fn() } catch {} }
       delete window.UIRuntime
-      delete window.UIModuleLoaderCore
     },
   })
 })()
