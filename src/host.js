@@ -148,9 +148,13 @@ function createHostAdapters(getStore) {
       const hostAgents = fnWith(activationExports, (v) => v.length === 2, /\bnew Set\b/, /\.map\(/, /\.agent\b/, (v, s) => !/managedRuntime/.test(s))
       const hostStatuses = fnWith(statusExports, (v) => v.length === 0, /\.readStatuses\(\)/)
       const agentLabel = fnWith(catalogExports, (v) => v.length === 1, /\.find\(/, /\?\.label\b/)
+      // 添付は起動の引数では渡せず、起動計画に載せる。planLaunch が経路を決め、sealPlan が中身を足した計画を起動できる形にする。
+      const planLaunch = fnWith(activationExports, (v) => v.length === 2, /requestedSurface\s*===\s*[`'"]chat[`'"]/, /selectedExecutionHostId/, /\bforkFrom\b/)
+      const sealPlan = fnWith(activationExports, (v) => v.length === 1, /\bbegin\s*:/, /\blaunch\s*:\s*async\b/, /chatLaunchOptions/)
       const resolved = {
         store, launch, rpc, focus, terminalFocus, detectedIds, detect, preferences, available,
         nativeAvailability, hostAgents, hostStatuses, agentLabel,
+        planLaunch, sealPlan,
       }
       return { resolved, hasPreloads: urls.length > 0 }
     }
@@ -223,5 +227,6 @@ function createHostAdapters(getStore) {
     const mods = await importPreloadedBy(preloadedUrls(), /\/App-[\w$-]+\.js$/, true)
     return { dispatch: pickUnique(mods, isTabCommand) }
   }
-  return { loadHistory, loadNewChat: newChatAdapter(), loadTabNaming, loadTabCommands, buildSessionOps, parseRowHost, workspaceKindOf }
+  // @include chat-composer
+  return { loadHistory, loadChatComposer, loadNewChat: newChatAdapter(), loadTabNaming, loadTabCommands, buildSessionOps, parseRowHost, workspaceKindOf }
 }

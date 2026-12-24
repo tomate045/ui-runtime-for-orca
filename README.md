@@ -32,7 +32,7 @@ orca plugin install https://github.com/tomate045/ui-runtime-for-orca
   "loaderApi": 1,
   "layer": "feature",
   "priority": 50,
-  "requires": { "ui-runtime": "^1.8.0" },
+  "requires": { "ui-runtime": "^1.9.0" },
   "scripts": ["app.js"],
   "styles": ["app.css"],
   "rev": "<sha256-16hex>"
@@ -69,7 +69,7 @@ orca plugin install https://github.com/tomate045/ui-runtime-for-orca
 
 | 名前空間 | 主な API |
 |---|---|
-| `orca` | `getActiveChat()`, `onChatChange(fn, { immediate })`, `getStore()`, `chat`（モデル・権限・会話識別・入力欄の集約）, `loadHistory()`, `loadNewChat()`, `loadTabNaming()`, `loadTabCommands()`, `buildSessionOps()`, `parseRowHost()`, `workspaceKindOf()`, `getReactProps(el)`, `checkHealth()` |
+| `orca` | `getActiveChat()`, `onChatChange(fn, { immediate })`, `getStore()`, `chat`（モデル・権限・会話識別・入力欄の集約）, `loadHistory()`, `loadNewChat()`, `loadChatComposer(invokeWorker)`（会話の前に純正の入力欄を載せる）, `loadTabNaming()`, `loadTabCommands()`, `buildSessionOps()`, `parseRowHost()`, `workspaceKindOf()`, `findReactProps(el, pred, opts)`, `fiberPropsOf(el)`, `checkHealth()` |
 | `slots` | `composerLeft`, `composerRight`, `composerOverlay`, `messageActions`, `statusBar`, `sidebarTop`, `sidebarList`, `settingsPluginPage(pluginId, opts)`, `register(name, opts)`, `refresh()`, `list()` |
 | `ui` | `openContextMenu`, `usageChip`, `usageMeter`, `readUsageRows`, `readUsageDisplay`, `formatResetCountdown`, `createToolbarButton`, `createPopoverMenu`, `openPopoverMenu`, `openPopoverPanel` (任意の exit(panel) は終了時の Animation を返す。variant: `floating` / `panel` / `picker`), `closePopover`, `exitAnimation`, `dismiss`, `confirm`, `prompt`, `toast`, `icon(name)`, `settings.{createRow,createSelect,createToggle}` |
 | `styles` | `inject(id, cssText, { layer })`, `remove(id)`, `list()`（層順: `runtime` → `theme` → `feature` → `override`） |

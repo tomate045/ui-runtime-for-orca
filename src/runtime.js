@@ -1,8 +1,8 @@
-// UI Runtime v1.8.0 — shared Orca adapters, named UI slots, native-look primitives, layered styles & utilities
+// UI Runtime v1.9.0 — shared Orca adapters, named UI slots, native-look primitives, layered styles & utilities
 (() => {
   if (!window.UIModuleLoader?.register) return
 
-  const RUNTIME_VERSION = '1.8.0'
+  const RUNTIME_VERSION = '1.9.0'
   const LAYER_ORDER = { runtime: 0, theme: 20, feature: 50, override: 80 }
 
   const ICONS = {
